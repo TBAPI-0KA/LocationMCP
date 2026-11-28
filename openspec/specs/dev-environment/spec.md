@@ -7,7 +7,7 @@ The developer environment: how tests run, which infrastructure they use, and wha
 
 ### Requirement: Single test entry point
 
-`scripts/test.sh` SHALL run the static checks, unit tests and integration tests of every workspace, SHALL exit with a non-zero status when any of them fails, and SHALL accept `--static`, `--unit` and `--integration` to run only the selected groups.
+`scripts/test.sh` SHALL run the static checks, unit tests, integration tests and end-to-end tests of every workspace, SHALL exit with a non-zero status when any of them fails, and SHALL accept `--static`, `--unit`, `--integration` and `--e2e` to run only the selected groups. The end-to-end group SHALL raise the Compose stack, check it from outside, and leave the stack as it found it.
 
 #### Scenario: Full run
 
@@ -18,6 +18,11 @@ The developer environment: how tests run, which infrastructure they use, and wha
 
 - **WHEN** a developer runs `scripts/test.sh --unit`
 - **THEN** only the unit tests run
+
+#### Scenario: End-to-end group on a stopped stack
+
+- **WHEN** a developer runs `scripts/test.sh --e2e` while the stack is down
+- **THEN** the stack is raised with `scripts/up.sh`, checked, and stopped again
 
 ### Requirement: TypeScript static checks
 
@@ -59,3 +64,71 @@ For the Cargo workspace, the static group of `scripts/test.sh` SHALL check forma
 
 - **WHEN** a crate triggers a Clippy warning
 - **THEN** the static group fails and names the file and line
+
+### Requirement: One command raises the stack
+
+`scripts/up.sh` SHALL build the images and start PostgreSQL, the location service and the MCP server with Docker Compose, SHALL return only after every service reports healthy, and SHALL print the location service and MCP endpoints. Running it again SHALL keep the database volume and its contents.
+
+#### Scenario: First start
+
+- **WHEN** a developer runs `scripts/up.sh` on a machine where Docker is the only prerequisite installed
+- **THEN** the script exits with status 0 once all three services are healthy, printing `http://127.0.0.1:43260` and `http://127.0.0.1:43261/mcp`
+
+#### Scenario: Second start
+
+- **WHEN** `scripts/up.sh` runs while the stack is up
+- **THEN** the database volume and its contents remain
+
+### Requirement: Stopping the stack
+
+`scripts/down.sh` SHALL stop and remove the project's containers and network, and with `--purge` SHALL also remove the database volume.
+
+#### Scenario: Purge
+
+- **WHEN** a developer runs `scripts/down.sh --purge`
+- **THEN** no container, network or volume of the project remains
+
+### Requirement: Port pre-flight
+
+Before building anything, `scripts/up.sh` SHALL verify that ports 43260–43262 on 127.0.0.1 are free or held by the project's own containers, and SHALL otherwise exit with a non-zero status naming the busy port. On Windows, a port inside an excluded port range SHALL count as busy.
+
+#### Scenario: Port taken
+
+- **WHEN** another process listens on 127.0.0.1:43261
+- **THEN** `scripts/up.sh` exits with a non-zero status naming port 43261, before building
+
+### Requirement: Localhost-only exposure
+
+The Compose stack SHALL publish its ports on 127.0.0.1 only, and its application containers SHALL run as non-root users.
+
+#### Scenario: Published ports
+
+- **WHEN** the stack is running
+- **THEN** every published port is bound to 127.0.0.1, and neither application container runs as root
+
+### Requirement: Version stamping
+
+Every image and the `deploy/` package SHALL carry a `VERSION` file recording the commit (`git describe --always --dirty`) and the UTC build time, and both apps SHALL report that commit.
+
+#### Scenario: Uncommitted changes
+
+- **WHEN** the stack is built from a working tree with uncommitted changes
+- **THEN** both apps report a version ending in `-dirty`
+
+### Requirement: Clean container stop
+
+Both application containers SHALL exit with status 0 when Docker stops them.
+
+#### Scenario: Stack stopped
+
+- **WHEN** `docker compose stop` runs against the healthy stack
+- **THEN** the location service and the MCP server containers exit with status 0
+
+### Requirement: Deploy package
+
+`scripts/build.sh` SHALL build the MCP server natively in release mode into `artifacts/` and assemble `deploy/` from the binary, its local configuration and `VERSION`, and SHALL fail if a source file, a debug symbol file (`.pdb`) or a source map would end up in `deploy/`.
+
+#### Scenario: Clean package
+
+- **WHEN** `scripts/build.sh` completes
+- **THEN** `deploy/` holds the binary, its configuration and `VERSION`, and no `.pdb`, `.map`, `.rs` or `.ts` file

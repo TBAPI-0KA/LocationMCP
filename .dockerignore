@@ -1,0 +1,9 @@
+# Allowlist: the image builds need only the two workspaces and the configuration.
+*
+!service/
+!mcp/
+!config/
+
+**/node_modules/
+mcp/target/
+mcp/rust-toolchain.toml

@@ -1,0 +1,21 @@
+# Location MCP inside the Compose stack, and for `docker run -i … serve --transport stdio`.
+# The container listens on all interfaces; Compose publishes the port on 127.0.0.1 only.
+
+[http]
+bind = "0.0.0.0:43261"
+# The Compose service name is the Host other containers send.
+allowed_hosts = ["localhost", "127.0.0.1", "::1", "location-mcp"]
+allowed_origins = [
+	"http://localhost:6274",
+	"http://127.0.0.1:6274",
+	"http://localhost:43261",
+	"http://127.0.0.1:43261",
+	"http://location-mcp:43261",
+]
+shutdown_grace_ms = 5000
+max_body_bytes = 1048576
+receive_timeout_ms = 30000
+
+[log]
+filter = "info,rmcp=warn"
+format = "json"

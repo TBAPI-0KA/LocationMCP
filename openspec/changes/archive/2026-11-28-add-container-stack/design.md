@@ -9,7 +9,7 @@
 
 ### VERSION
 
-One line: the commit from `git describe --always --dirty` and the UTC build time in ISO 8601, separated by a space. `scripts/lib/version.sh` computes it. `up.sh` passes it to the image builds as a build argument, and the Dockerfiles write it next to the entry point; `build.sh` writes it into `deploy/`.
+One line: the commit from `git describe --always --dirty` and the UTC build time in ISO 8601, separated by a space. `scripts/lib/version.sh` computes it. `up.sh` passes it to the image builds as a build argument, and the Dockerfiles write it next to the entry point; `build.sh` writes it into `deploy/`. The build argument is declared just before the file is written, so the dependency and compile layers stay cached, and the app containers are recreated on every `up.sh` because the stamp changes; the database volume and its contents survive.
 
 ### Compose
 

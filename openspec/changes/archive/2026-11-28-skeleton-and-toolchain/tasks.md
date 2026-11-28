@@ -8,6 +8,6 @@
 
 ## 3. Commit "Add container stack and scripts" — archives `add-container-stack` and this change
 
-- [ ] 3.1 Implement `add-container-stack` and archive it
-- [ ] 3.2 Mark stage 1 done in `openspec/ROADMAP.md`
-- [ ] 3.3 Archive `skeleton-and-toolchain`
+- [x] 3.1 Implement `add-container-stack` and archive it
+- [x] 3.2 Mark stage 1 done in `openspec/ROADMAP.md`
+- [x] 3.3 Archive `skeleton-and-toolchain`

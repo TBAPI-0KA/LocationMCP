@@ -23,7 +23,7 @@
 
 ### Requirement: One command raises the stack
 
-`scripts/up.sh` SHALL build the images and start PostgreSQL, the location service and the MCP server with Docker Compose, SHALL return only after every service reports healthy, and SHALL print the location service and MCP endpoints. Running it again SHALL recreate only the services whose images changed and keep the database volume.
+`scripts/up.sh` SHALL build the images and start PostgreSQL, the location service and the MCP server with Docker Compose, SHALL return only after every service reports healthy, and SHALL print the location service and MCP endpoints. Running it again SHALL keep the database volume and its contents.
 
 #### Scenario: First start
 

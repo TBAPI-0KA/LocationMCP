@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs the static checks, unit tests and integration tests of every workspace.
+# Runs the static checks, unit tests, integration tests and end-to-end tests of the project.
 #
-#   scripts/test.sh [--static] [--unit] [--integration]
+#   scripts/test.sh [--static] [--unit] [--integration] [--e2e]
 #
 # Without flags every group runs. Workspaces plug in through scripts/lib/test-*.sh: a module
-# calls `register_suite <name>` and defines any of <name>_static, <name>_unit and
-# <name>_integration. Each function runs in its own subshell with errexit on, so a failing
+# calls `register_suite <name>` and defines any of <name>_static, <name>_unit,
+# <name>_integration and <name>_e2e. Each function runs in its own subshell with errexit on, so a failing
 # command fails the step, and the run continues with the next one. To add a group, append it
 # to TEST_GROUPS; its flag is --<group> and its functions are <suite>_<group>.
 
@@ -13,7 +13,7 @@ set -uo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-TEST_GROUPS=(static unit integration)
+TEST_GROUPS=(static unit integration e2e)
 TEST_SUITES=()
 TEST_RESULTS=()
 

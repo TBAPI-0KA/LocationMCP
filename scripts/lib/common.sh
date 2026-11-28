@@ -32,3 +32,15 @@ require_docker() {
 compose() {
 	docker compose --file "$REPO_ROOT/compose.yaml" "$@"
 }
+
+# The Compose project (compose.yaml keeps its own `name:`) and the ports the stack publishes on 127.0.0.1.
+COMPOSE_PROJECT="location-mcp"
+SERVICE_PORT=43260
+MCP_PORT=43261
+DATABASE_PORT=43262
+STACK_PORTS=("$SERVICE_PORT" "$MCP_PORT" "$DATABASE_PORT")
+
+# deploy_leaks <dir>: prints the sources, debug symbols and source maps found below a deploy package.
+deploy_leaks() {
+	find "$1" \( -name '*.pdb' -o -name '*.map' -o -name '*.rs' -o -name '*.ts' \)
+}

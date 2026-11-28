@@ -1,0 +1,217 @@
+# Development
+
+How to run, build and test Location MCP. Commands are run from the repository root in Bash; on Windows, use Git Bash.
+
+## Prerequisites
+
+To run the stack:
+
+- Docker with Compose v2 (`docker compose`), with the daemon running.
+- Git: the scripts stamp the images with `git describe`.
+
+To develop and test, additionally:
+
+- Bun 1.x, for the service in `service/`.
+- Rust stable through [rustup](https://rustup.rs). `mcp/rust-toolchain.toml` pins the stable channel with rustfmt and Clippy, so rustup installs them on first use.
+- curl, used by the end-to-end tests.
+
+## Repository layout
+
+- `service/`: Bun workspace with the location service (`apps/location-service`).
+- `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate and the `location-mcp-server` library crate.
+- `config/`: TOML configuration for every app and environment.
+- `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
+- `openspec/`: the project spec, capability specs, changes in flight and the roadmap.
+- `docs/`: documentation beyond the README.
+- `compose.yaml`: the stack, at the repository root.
+- `artifacts/`: build output (untracked). `deploy/`: the native MCP package (untracked).
+
+## Running the stack
+
+```bash
+scripts/up.sh
+```
+
+The script:
+
+1. Checks that Docker is running and that ports 43260, 43261 and 43262 are free on 127.0.0.1. Ports already published by this project's own containers do not count. It fails before building if one is busy.
+2. Builds the service and MCP server images, stamping them with `VERSION`.
+3. Starts PostgreSQL, the service and the MCP server, and returns once all three report healthy.
+
+Everything is published on 127.0.0.1 only:
+
+| Port  | What              | Address                      |
+| ----- | ----------------- | ---------------------------- |
+| 43260 | Location service  | `http://127.0.0.1:43260`     |
+| 43261 | MCP server (HTTP) | `http://127.0.0.1:43261/mcp` |
+| 43262 | PostgreSQL        | `127.0.0.1:43262`            |
+
+The first build downloads base images and compiles the Rust server, which takes a few minutes. Running `up.sh` again keeps the database volume and recreates the two app containers.
+
+Health endpoints:
+
+- `GET http://127.0.0.1:43260/health`: liveness; `{"status":"ok","version":"<commit>","builtAt":"<UTC time>"}`.
+- `GET http://127.0.0.1:43260/health/ready`: readiness; `{"status":"ready"}` when the database answers, otherwise a 503 problem document.
+- `GET http://127.0.0.1:43261/health`: the MCP server; the version as plain text.
+
+```bash
+curl http://127.0.0.1:43260/health
+curl http://127.0.0.1:43260/health/ready
+curl http://127.0.0.1:43261/health
+```
+
+Stop the stack:
+
+```bash
+scripts/down.sh
+scripts/down.sh --purge
+```
+
+`down.sh` removes the containers and the network and keeps the database volume. `--purge` also removes the volume, so the next `up.sh` starts with an empty database.
+
+## The MCP server for stdio hosts
+
+A stdio host launches the server as a child process, so it needs a binary or an image on the host.
+
+Native:
+
+```bash
+scripts/build.sh
+```
+
+This builds `location-mcp` in release mode (`cargo build --release --locked`) and assembles `deploy/`:
+
+- `location-mcp` (`location-mcp.exe` on Windows), the binary.
+- `location-mcp.local.toml`, its configuration (loopback only), copied from `config/`.
+- `VERSION`, the stamp described under Versions.
+
+The script fails if `deploy/` would contain sources, debug symbols or source maps. The service is not packaged natively; it ships as an image only. Run the binary from `deploy/`:
+
+```bash
+cd deploy
+./location-mcp --config location-mcp.local.toml serve --transport stdio
+./location-mcp --config location-mcp.local.toml serve --transport http
+```
+
+With `stdio` the server speaks MCP over stdin and stdout and logs to stderr. With `http` it serves Streamable HTTP at `http://127.0.0.1:43261/mcp`, the address in the configuration's `[http] bind` — the port of the stack's MCP container, so stop that container first. A third command, `healthcheck`, exits 0 when the HTTP transport answers `GET /health` at the configured address.
+
+From the image (built by `scripts/up.sh`, tagged `location-mcp`):
+
+```bash
+docker run -i --rm location-mcp serve --transport stdio
+```
+
+The image's entry point already passes `--config` with `config/location-mcp.docker.toml` baked in, so only the subcommand is given. Use `-i` and no `-t`: stdout carries the protocol.
+
+## Running from source
+
+The service needs the Compose database, and both apps use the same ports as their containers. If the stack is up, stop just its app containers; otherwise start just PostgreSQL:
+
+```bash
+docker compose stop location-service location-mcp
+docker compose up --detach --wait postgres
+```
+
+The service, with Bun:
+
+```bash
+cd service
+bun install --frozen-lockfile
+bun run --cwd apps/location-service start --config ../../../config/location-service.local.toml
+```
+
+The relative config path resolves against `service/apps/location-service`, where `bun run --cwd` runs the script. The service reports version `dev`, because there is no `VERSION` file next to `src/main.ts`. Stop it with Ctrl+C.
+
+The MCP server, with cargo:
+
+```bash
+cd mcp
+cargo run --bin location-mcp -- --config ../config/location-mcp.local.toml serve --transport http
+```
+
+Use `stdio` instead of `http` for the stdio transport. Cargo's output goes to `artifacts/cargo`, not `mcp/target` (`mcp/.cargo/config.toml`).
+
+Each app uses its `local` config: `config/location-service.local.toml` (database at `127.0.0.1:43262`) and `config/location-mcp.local.toml`.
+
+## Configuration
+
+Configuration lives in `config/<app>.<environment>.toml`:
+
+| Environment | Used for                                                                     | Files                                                      |
+| ----------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `local`     | An app run on the host: from source, or the native MCP binary.               | `location-service.local.toml`, `location-mcp.local.toml`   |
+| `docker`    | Inside the Compose stack; baked into the images as the entry point's config. | `location-service.docker.toml`, `location-mcp.docker.toml` |
+| `test`      | Service integration tests, against the `location_test` database.             | `location-service.test.toml`                               |
+
+Each app takes its file with `--config <path>`. The option is required and has no default; a missing or invalid file stops the app at startup with a message. There are no environment variables, and the service ignores `.env` files (`service/bunfig.toml`). The one exception is the official PostgreSQL image, which can be configured only through environment variables; they are set inline in `compose.yaml`, with credentials valid for this local stack only.
+
+The MCP server's `[http]` section also sets two limits:
+
+- `max_body_bytes`: the largest request body, 1048576 (1 MiB); a larger one is answered with 413, whether it declares its length or arrives in chunks.
+- `receive_timeout_ms`: how long a client may take to send the headers of a request, 30000, and then as long again for its body. A body that stalls is answered with 408, and a connection that has not sent complete headers in time is closed, an idle one between requests included. Responses are never timed, so a stream stays open as long as it needs.
+
+## Tests
+
+```bash
+scripts/test.sh
+scripts/test.sh --static
+scripts/test.sh --unit
+scripts/test.sh --integration
+scripts/test.sh --e2e
+```
+
+Without flags every group runs; flags combine (`scripts/test.sh --static --unit`). A failing step does not stop the run: a summary lists each result and the exit status is non-zero if any step failed.
+
+| Group           | service (Bun)                                        | mcp (Cargo)                                      | scripts                   | stack              |
+| --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
+| `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
+| `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: both protocol eras in-process, HTTP transport, CLI, stdio | - | - |
+| `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
+
+The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
+
+The end-to-end group takes the stack down, then:
+
+- checks that `up.sh` refuses a busy port before it starts building;
+- raises the stack with `up.sh` and checks that both apps report the current `git describe` version, that every published port is bound to 127.0.0.1 and that neither app container runs as root;
+- runs `up.sh` a second time and checks that the database volume survived;
+- stops the stack and checks that both apps exited with status 0;
+- runs `scripts/build.sh`, checks that `deploy/` holds the binary, configuration and `VERSION` and no sources or symbols, and that the packaged binary answers `server/discover` on stdio;
+- when the database volume did not exist before the run, runs `down.sh --purge` and checks that no container, network or volume of the project is left.
+
+It then restores what it found: the stack up, only PostgreSQL up, or everything down. A database volume that existed before the run is kept. The group needs Docker, curl, Bun, Git and Cargo, and it rewrites `deploy/`.
+
+Where tests live:
+
+- Service: `service/apps/location-service/test/unit/` and `test/integration/`, with shared helpers in `test/support.ts`. From `service/`, `bun run test:unit` and `bun run test:integration` run each directory, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`.
+- Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
+
+## Versions
+
+Apps report the commit they were built from. The `VERSION` file holds one line: the output of `git describe --always --dirty` (`-dirty` marks uncommitted changes), a space and the UTC build time in ISO 8601, for example `a1b2c3d-dirty 2026-11-30T17:46:34Z`.
+
+- `scripts/up.sh` writes it into both images, next to the app files.
+- `scripts/build.sh` writes it to `deploy/VERSION`, next to the binary.
+- Each app reads `VERSION` from the directory of its executable or entry point. When the file is absent, as when running the service from source or the MCP server through `cargo run`, the version is `dev`.
+
+Both apps report it in `/health`; the MCP server also reports it in its `server/discover` reply.
+
+## Troubleshooting
+
+**`up.sh` reports a busy or reserved port.** The pre-flight checks 43260, 43261 and 43262 before building. "already in use" means another process listens on that port on 127.0.0.1, for example a service started from source: stop it. On Windows, "inside a port range reserved by Windows" means Hyper-V, WSL or Docker has reserved a range that includes the port. List the ranges:
+
+```bash
+netsh interface ipv4 show excludedportrange protocol=tcp
+```
+
+The ports are fixed, so a reserved range has to move before the stack can start. Restarting the WinNAT service from an elevated prompt (`net stop winnat`, then `net start winnat`) usually reassigns the dynamic reservations.
+
+**Git Bash rewrites paths in docker commands.** Git Bash converts arguments that look like POSIX paths, so `/app/location-mcp` reaches Docker as a Windows path. Disable the conversion for the command:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -i --entrypoint /app/location-mcp location-mcp --help
+```
+
+**"Docker is not running".** Start Docker Desktop or the daemon and rerun the script.

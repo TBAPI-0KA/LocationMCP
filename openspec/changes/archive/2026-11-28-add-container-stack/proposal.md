@@ -12,6 +12,7 @@ The roadmap promises one command that raises the whole project. This change pack
 - `scripts/up.sh`: prerequisites and port pre-flight, build, start, wait for health, print the endpoints. `scripts/down.sh`: stop, and with `--purge` drop the database volume. `scripts/build.sh`: a native release build of the MCP server into `artifacts/`, packaged into `deploy/` for stdio hosts.
 - `scripts/test.sh --e2e`: raises the stack and checks it from outside.
 - `.dockerignore` limits the build context to what the images need.
+- `docs/development.md`: prerequisites, running the stack and the apps, configuration, tests and troubleshooting, linked from the README.
 
 ## Impact
 
