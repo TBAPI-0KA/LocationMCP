@@ -1,0 +1,12 @@
+schema: spec-driven
+
+context: |
+  openspec/project.md is the general spec; read it before writing any artifact.
+  Units follow its domain conventions: WGS 84, decimal degrees, meters.
+  Every requirement uses SHALL or MUST and has at least one scenario.
+
+rules:
+  design:
+    - Name every new dependency with the reason for it, and every exception to the versions policy in openspec/project.md.
+  tasks:
+    - In an umbrella change, one task group per commit, naming the change that commit archives.

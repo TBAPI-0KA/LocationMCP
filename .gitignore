@@ -1,0 +1,10 @@
+# Build output and the deploy package
+/artifacts/
+/deploy/
+
+# Dependencies
+node_modules/
+
+# OS noise
+.DS_Store
+Thumbs.db
