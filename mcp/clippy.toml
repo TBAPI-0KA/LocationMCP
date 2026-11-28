@@ -1,0 +1,10 @@
+disallowed-methods = [
+	{ path = "std::env::var", reason = "configuration comes from the TOML file, never from environment variables" },
+	{ path = "std::env::var_os", reason = "configuration comes from the TOML file, never from environment variables" },
+	{ path = "std::env::vars", reason = "configuration comes from the TOML file, never from environment variables" },
+	{ path = "std::env::vars_os", reason = "configuration comes from the TOML file, never from environment variables" },
+	{ path = "tracing_subscriber::EnvFilter::from_default_env", reason = "the log filter comes from log.filter in the TOML file, not RUST_LOG" },
+	{ path = "tracing_subscriber::EnvFilter::try_from_default_env", reason = "the log filter comes from log.filter in the TOML file, not RUST_LOG" },
+	{ path = "tracing_subscriber::EnvFilter::from_env", reason = "the log filter comes from log.filter in the TOML file, not environment variables" },
+	{ path = "tracing_subscriber::EnvFilter::try_from_env", reason = "the log filter comes from log.filter in the TOML file, not environment variables" },
+]

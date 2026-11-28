@@ -1,0 +1,17 @@
+# Integration tests: the location_test database of the Compose instance.
+[http]
+host = "127.0.0.1"
+port = 43260
+shutdown_grace_ms = 5000
+
+[database]
+host = "127.0.0.1"
+port = 43262
+name = "location_test"
+user = "location"
+password = "location"
+connect_timeout_ms = 3000
+readiness_timeout_ms = 2000
+
+[log]
+level = "silent"

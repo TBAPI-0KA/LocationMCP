@@ -1,0 +1,86 @@
+//! Shared helpers: a server on an ephemeral port, a configuration file for the binary, bounded waits.
+
+use std::{
+	future::Future,
+	net::SocketAddr,
+	path::{Path, PathBuf},
+	time::Duration,
+};
+
+use location_mcp::{config::HttpConfig, http};
+use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
+
+pub const ALLOWED_ORIGIN: &str = "http://localhost:6274";
+pub const VERSION: &str = "dev";
+pub const GRACE_MS: u64 = 5000;
+pub const MAX_BODY_BYTES: usize = 1_048_576;
+/// Short, so that a stalled request is cut off soon; it closes a connection idle that long too.
+pub const RECEIVE_TIMEOUT_MS: u64 = 1000;
+const DEADLINE: Duration = Duration::from_secs(10);
+
+pub struct RunningServer {
+	pub addr: SocketAddr,
+	pub shutdown: CancellationToken,
+	pub task: JoinHandle<anyhow::Result<()>>,
+}
+
+impl RunningServer {
+	pub fn url(&self, path: &str) -> String {
+		format!("http://{}{path}", self.addr)
+	}
+}
+
+pub fn http_config(bind: SocketAddr) -> HttpConfig {
+	HttpConfig {
+		bind,
+		allowed_hosts: vec!["127.0.0.1".to_owned(), "localhost".to_owned()],
+		allowed_origins: vec![ALLOWED_ORIGIN.to_owned()],
+		shutdown_grace_ms: GRACE_MS,
+		max_body_bytes: MAX_BODY_BYTES,
+		receive_timeout_ms: RECEIVE_TIMEOUT_MS,
+	}
+}
+
+pub async fn start_server() -> RunningServer {
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+	let addr = listener.local_addr().expect("local address");
+	let config = http_config(addr);
+	let shutdown = CancellationToken::new();
+	let router = http::router(&config, VERSION, &shutdown);
+	let token = shutdown.clone();
+	let task = tokio::spawn(async move { http::serve(listener, router, token, &config).await });
+	RunningServer {
+		addr,
+		shutdown,
+		task,
+	}
+}
+
+/// A configuration file for the binary that binds, or is checked at, `bind`.
+pub fn write_config(directory: &Path, bind: SocketAddr) -> PathBuf {
+	let path = directory.join("location-mcp.test.toml");
+	let text = format!(
+		r#"[http]
+bind = "{bind}"
+allowed_hosts = ["127.0.0.1", "localhost"]
+allowed_origins = ["{ALLOWED_ORIGIN}"]
+shutdown_grace_ms = {GRACE_MS}
+max_body_bytes = {MAX_BODY_BYTES}
+receive_timeout_ms = {RECEIVE_TIMEOUT_MS}
+
+[log]
+filter = "info,rmcp=warn"
+format = "text"
+"#
+	);
+	std::fs::write(&path, text).expect("write configuration");
+	path
+}
+
+/// Fails the test instead of hanging it.
+pub async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
+	tokio::time::timeout(DEADLINE, future)
+		.await
+		.unwrap_or_else(|_| panic!("timed out: {what}"))
+}

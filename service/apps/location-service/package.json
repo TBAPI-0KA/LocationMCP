@@ -1,0 +1,17 @@
+{
+	"name": "location-service",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"start": "bun run src/main.ts"
+	},
+	"dependencies": {
+		"@hono/zod-openapi": "catalog:",
+		"awilix": "catalog:",
+		"hono": "catalog:",
+		"pg": "catalog:",
+		"pino": "catalog:",
+		"typeorm": "catalog:",
+		"zod": "catalog:"
+	}
+}

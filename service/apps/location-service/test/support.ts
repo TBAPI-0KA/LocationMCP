@@ -1,0 +1,83 @@
+import { join } from "node:path";
+import type { AwilixContainer } from "awilix";
+import { asValue } from "awilix";
+import type { DestinationStream } from "pino";
+import type { ServiceConfig } from "../src/config.ts";
+import { loadConfig } from "../src/config.ts";
+import type { Cradle } from "../src/container.ts";
+import { buildContainer } from "../src/container.ts";
+import type { IDatabaseProbe } from "../src/database.ts";
+import { createLogger } from "../src/logger.ts";
+import type { VersionInfo } from "../src/version.ts";
+import { DEV_VERSION } from "../src/version.ts";
+
+export const SERVICE_ROOT: string = join(import.meta.dir, "..", "..", "..");
+export const REPO_ROOT: string = join(SERVICE_ROOT, "..");
+
+export const BASE_CONFIG: ServiceConfig = {
+	http: { host: "127.0.0.1", port: 0, shutdown_grace_ms: 1000 },
+	database: {
+		host: "127.0.0.1",
+		port: 43262,
+		name: "location_test",
+		user: "location",
+		password: "location",
+		connect_timeout_ms: 1000,
+		readiness_timeout_ms: 1000,
+	},
+	log: { level: "info" },
+};
+
+export function loadTestConfig(): Promise<ServiceConfig> {
+	return loadConfig(join(REPO_ROOT, "config", "location-service.test.toml"));
+}
+
+export interface TestContainerOptions {
+	config?: ServiceConfig;
+	version?: VersionInfo;
+	databaseProbe?: IDatabaseProbe;
+}
+
+export interface TestContainer {
+	container: AwilixContainer<Cradle>;
+	/** Parsed JSON log lines written so far. */
+	logs: Record<string, unknown>[];
+}
+
+/** A container whose logger writes to memory and whose parts can be replaced. */
+export function createTestContainer(
+	options: TestContainerOptions = {},
+): TestContainer {
+	const config: ServiceConfig = options.config ?? BASE_CONFIG;
+	const logs: Record<string, unknown>[] = [];
+	const destination: DestinationStream = {
+		write(line: string): void {
+			logs.push(JSON.parse(line) as Record<string, unknown>);
+		},
+	};
+	const container: AwilixContainer<Cradle> = buildContainer(
+		config,
+		options.version ?? DEV_VERSION,
+	);
+	container.register({
+		logger: asValue(createLogger(config.log, destination)),
+	});
+	if (options.databaseProbe !== undefined) {
+		container.register({ databaseProbe: asValue(options.databaseProbe) });
+	}
+	return { container, logs };
+}
+
+/** Polls until the condition holds, failing at the deadline instead of sleeping a fixed time. */
+export async function waitFor(
+	condition: () => boolean | Promise<boolean>,
+	timeoutMs: number = 5000,
+): Promise<void> {
+	const deadline: number = Date.now() + timeoutMs;
+	while (!(await condition())) {
+		if (Date.now() > deadline) {
+			throw new Error(`Condition not met within ${String(timeoutMs)} ms.`);
+		}
+		await Bun.sleep(25);
+	}
+}

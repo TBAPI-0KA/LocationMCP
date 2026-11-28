@@ -1,0 +1,17 @@
+# Location service inside the Compose stack: published on the host through 127.0.0.1 only.
+[http]
+host = "0.0.0.0"
+port = 43260
+shutdown_grace_ms = 5000
+
+[database]
+host = "postgres"
+port = 5432
+name = "location"
+user = "location"
+password = "location"
+connect_timeout_ms = 3000
+readiness_timeout_ms = 2000
+
+[log]
+level = "info"

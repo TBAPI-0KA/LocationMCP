@@ -1,0 +1,7 @@
+# Never load .env files: configuration comes from the TOML file passed with --config.
+env = false
+
+[test]
+coverage = true
+coverageDir = "../artifacts/coverage/service"
+coverageReporter = ["text", "lcov"]

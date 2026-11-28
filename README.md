@@ -4,6 +4,8 @@ A prototype [Model Context Protocol](https://modelcontextprotocol.io) server, wr
 
 Work in progress. The stages are tracked in [the roadmap](openspec/ROADMAP.md); the design baseline is [the project spec](openspec/project.md).
 
+To run, build and test it, see the [development guide](docs/development.md).
+
 ## License
 
 [MIT](LICENSE)
