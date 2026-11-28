@@ -38,7 +38,7 @@ SIGINT and SIGTERM trigger one `shutdown()` routine: stop the server, wait for i
 
 ### Test database and runner
 
-`compose.yaml` starts with PostgreSQL 19 alone; the app services join with the container stack. An init script creates `location_test`. `scripts/test.sh` runs Biome, ESLint and `tsc`, then `bun test` for `test/unit` and `test/integration`; before integration tests it starts the database if it isn't running, and stops it again afterwards. Each workspace plugs in through a module, `scripts/lib/test-<workspace>.sh`, that registers itself and defines its steps per group, so later workspaces add a file instead of editing the runner.
+`compose.yaml` starts with PostgreSQL 19 alone; the app services join with the container stack. An init script creates `location_test`. `scripts/test.sh` runs Biome, ESLint and `tsc`, then `bun test` for `test/unit` and `test/integration`; before integration tests it starts the database if it isn't running, and stops it again afterwards. Each workspace plugs in through a module, `scripts/lib/test-<workspace>.sh`, that registers itself and defines its steps per group, so each workspace adds a file instead of editing the runner.
 
 ## Dependencies
 
@@ -55,6 +55,7 @@ SIGINT and SIGTERM trigger one `shutdown()` routine: stop the server, wait for i
 | `eslint`, `typescript-eslint` | Enforcing explicit annotations and the type-checked rule sets |
 | `@biomejs/biome` | Formatting (tabs, LF) and import ordering |
 | `@types/bun` | Bun type definitions |
+| `jiti` | Lets ESLint load its configuration from `eslint.config.ts` |
 
 ## Risks
 

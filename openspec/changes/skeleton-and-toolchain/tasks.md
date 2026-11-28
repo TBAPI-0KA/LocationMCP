@@ -1,6 +1,6 @@
 ## 1. Commit "Add location service workspace" — archives `add-service-workspace`
 
-- [ ] 1.1 Implement `add-service-workspace` and archive it
+- [x] 1.1 Implement `add-service-workspace` and archive it
 
 ## 2. Commit "Add MCP server workspace" — archives `add-mcp-workspace`
 

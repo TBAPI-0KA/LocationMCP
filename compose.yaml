@@ -1,0 +1,34 @@
+name: location-mcp
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    # The official image configures itself only through environment variables: the one
+    # exception to the no-environment rule. Local development credentials, valid for this stack only.
+    environment:
+      POSTGRES_USER: location
+      POSTGRES_PASSWORD: location
+      POSTGRES_DB: location
+    ports:
+      - "127.0.0.1:43262:5432"
+    volumes:
+      # PostgreSQL 18+ keeps its data in a versioned directory below this mount point.
+      - postgres-data:/var/lib/postgresql
+    configs:
+      - source: create-test-database
+        target: /docker-entrypoint-initdb.d/10-create-test-database.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=location --dbname=location"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+      start_interval: 1s
+
+configs:
+  create-test-database:
+    content: |
+      CREATE DATABASE location_test OWNER location;
+
+volumes:
+  postgres-data:

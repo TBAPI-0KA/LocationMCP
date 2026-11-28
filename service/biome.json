@@ -1,0 +1,11 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": { "enabled": false },
+	"files": { "includes": ["**", "!**/node_modules", "!bun.lock"] },
+	"formatter": { "enabled": true },
+	"linter": { "enabled": false },
+	"assist": {
+		"enabled": true,
+		"actions": { "source": { "organizeImports": "on" } }
+	}
+}
