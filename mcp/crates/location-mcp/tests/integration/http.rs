@@ -1,0 +1,359 @@
+//! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras,
+//! health, shutdown.
+
+use std::{net::SocketAddr, time::Duration};
+
+use crate::support::{
+	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, start_server, within,
+	write_config,
+};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde_json::{Value, json};
+use tokio::{
+	io::{AsyncReadExt, AsyncWriteExt},
+	net::TcpStream,
+	process::Command,
+};
+
+const ACCEPT: &str = "application/json, text/event-stream";
+
+/// A client that opens a connection per request: the server closes one left idle for the receive
+/// timeout, which a reused connection could meet halfway through a request.
+fn client() -> Client {
+	Client::builder()
+		.no_proxy()
+		.pool_max_idle_per_host(0)
+		.build()
+		.expect("client")
+}
+
+fn discover_request(client: &Client, url: &str) -> RequestBuilder {
+	let meta = json!({
+		"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+		"io.modelcontextprotocol/clientInfo": { "name": "test", "version": "0" },
+		"io.modelcontextprotocol/clientCapabilities": {},
+	});
+	let body = json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "server/discover",
+		"params": { "_meta": meta },
+	});
+	client
+		.post(url)
+		.header("Accept", ACCEPT)
+		.header("Content-Type", "application/json")
+		.header("MCP-Protocol-Version", "2026-07-28")
+		.header("Mcp-Method", "server/discover")
+		.body(body.to_string())
+}
+
+fn legacy_post(client: &Client, url: &str, session: Option<&str>, body: &Value) -> RequestBuilder {
+	let request = client
+		.post(url)
+		.header("Accept", ACCEPT)
+		.header("Content-Type", "application/json")
+		.body(body.to_string());
+	match session {
+		Some(id) => request
+			.header("Mcp-Session-Id", id)
+			.header("MCP-Protocol-Version", "2025-11-25"),
+		None => request,
+	}
+}
+
+fn initialize_body() -> Value {
+	json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "initialize",
+		"params": {
+			"protocolVersion": "2025-11-25",
+			"capabilities": {},
+			"clientInfo": { "name": "test", "version": "0" },
+		},
+	})
+}
+
+fn session_id(response: &Response) -> String {
+	response
+		.headers()
+		.get("mcp-session-id")
+		.expect("Mcp-Session-Id header")
+		.to_str()
+		.expect("session id text")
+		.to_owned()
+}
+
+/// Opens a legacy session and its standalone stream.
+async fn open_stream(client: &Client, url: &str) -> Response {
+	let initialize = legacy_post(client, url, None, &initialize_body())
+		.send()
+		.await
+		.expect("response");
+	let session = session_id(&initialize);
+	let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+	legacy_post(client, url, Some(&session), &initialized)
+		.send()
+		.await
+		.expect("response");
+
+	let stream = client
+		.get(url)
+		.header("Accept", "text/event-stream")
+		.header("Mcp-Session-Id", &session)
+		.header("MCP-Protocol-Version", "2025-11-25")
+		.send()
+		.await
+		.expect("open stream");
+	assert_eq!(stream.status(), StatusCode::OK);
+	stream
+}
+
+/// Sends `request` verbatim on a new connection, and reads what the server sends until it closes
+/// the connection.
+async fn exchange_raw(addr: SocketAddr, request: &str) -> String {
+	let mut connection = TcpStream::connect(addr).await.expect("connect");
+	connection
+		.write_all(request.as_bytes())
+		.await
+		.expect("send the request");
+	let mut response = Vec::new();
+	within(
+		"the server closes the connection",
+		connection.read_to_end(&mut response),
+	)
+	.await
+	.expect("read the response");
+	String::from_utf8_lossy(&response).into_owned()
+}
+
+#[tokio::test]
+async fn modern_request_is_answered_without_a_session() {
+	let server = start_server().await;
+	let response = within(
+		"discover",
+		discover_request(&client(), &server.url("/mcp")).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+	assert!(response.headers().get("mcp-session-id").is_none());
+	let body = response.text().await.expect("body");
+	assert!(body.contains(r#""resultType":"complete""#), "{body}");
+	assert!(body.contains("2026-07-28"), "{body}");
+	assert!(body.contains("location-mcp"), "{body}");
+}
+
+#[tokio::test]
+async fn legacy_initialize_opens_a_session_that_serves_later_requests() {
+	let server = start_server().await;
+	let client = client();
+	let url = server.url("/mcp");
+
+	let initialize = within(
+		"initialize",
+		legacy_post(&client, &url, None, &initialize_body()).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(initialize.status(), StatusCode::OK);
+	let session = session_id(&initialize);
+	let body = initialize.text().await.expect("body");
+	assert!(body.contains("2025-11-25"), "{body}");
+
+	let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+	let accepted = legacy_post(&client, &url, Some(&session), &initialized)
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+
+	let ping = json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" });
+	let answer = within(
+		"ping",
+		legacy_post(&client, &url, Some(&session), &ping).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(answer.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn allowed_origin_is_served() {
+	let server = start_server().await;
+	let response = discover_request(&client(), &server.url("/mcp"))
+		.header("Origin", ALLOWED_ORIGIN)
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn foreign_origin_is_refused() {
+	let server = start_server().await;
+	let response = discover_request(&client(), &server.url("/mcp"))
+		.header("Origin", "https://evil.example")
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn foreign_host_is_refused() {
+	let server = start_server().await;
+	let response = discover_request(&client(), &server.url("/mcp"))
+		.header("Host", "evil.example")
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn request_without_origin_passes_the_origin_check() {
+	let server = start_server().await;
+	let response = discover_request(&client(), &server.url("/mcp"))
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_body_above_the_limit_is_refused_with_413() {
+	let server = start_server().await;
+	let response = discover_request(&client(), &server.url("/mcp"))
+		.body(vec![b' '; MAX_BODY_BYTES + 1])
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_request_whose_body_stalls_is_cut_off() {
+	let server = start_server().await;
+	// Headers that rmcp accepts announce a body of 100 bytes, and one byte of it follows.
+	let request = format!(
+		"POST /mcp HTTP/1.1\r\nHost: {}\r\nAccept: {ACCEPT}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{",
+		server.addr
+	);
+	let response = exchange_raw(server.addr, &request).await;
+	assert!(response.starts_with("HTTP/1.1 408 "), "{response}");
+}
+
+#[tokio::test]
+async fn a_connection_whose_headers_stall_is_closed() {
+	let server = start_server().await;
+	let response = exchange_raw(server.addr, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n").await;
+	assert!(response.is_empty(), "{response}");
+}
+
+#[tokio::test]
+async fn an_open_stream_outlives_the_receive_timeout() {
+	let server = start_server().await;
+	let mut stream = open_stream(&client(), &server.url("/mcp")).await;
+	let ended = tokio::time::timeout(2 * Duration::from_millis(RECEIVE_TIMEOUT_MS), async {
+		// The stream ends with `None`, or fails when the connection drops.
+		while let Ok(Some(_)) = stream.chunk().await {}
+	})
+	.await;
+	assert!(
+		ended.is_err(),
+		"the stream ended within twice the receive timeout"
+	);
+}
+
+#[tokio::test]
+async fn health_answers_with_the_version() {
+	let server = start_server().await;
+	let response = client()
+		.get(server.url("/health"))
+		.send()
+		.await
+		.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.text().await.expect("body"), VERSION);
+}
+
+#[tokio::test]
+async fn healthcheck_succeeds_while_the_server_is_up() {
+	let server = start_server().await;
+	let directory = tempfile::tempdir().expect("temporary directory");
+	let config = write_config(directory.path(), server.addr);
+	let status = within(
+		"healthcheck",
+		Command::new(env!("CARGO_BIN_EXE_location-mcp"))
+			.arg("healthcheck")
+			.arg("--config")
+			.arg(&config)
+			.status(),
+	)
+	.await
+	.expect("run healthcheck");
+	assert!(status.success(), "{status}");
+}
+
+#[tokio::test]
+async fn healthcheck_fails_when_nothing_listens() {
+	let free_address = {
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+		listener.local_addr().expect("local address")
+	};
+	let directory = tempfile::tempdir().expect("temporary directory");
+	let config = write_config(directory.path(), free_address);
+	let status = within(
+		"healthcheck",
+		Command::new(env!("CARGO_BIN_EXE_location-mcp"))
+			.arg("healthcheck")
+			.arg("--config")
+			.arg(&config)
+			.status(),
+	)
+	.await
+	.expect("run healthcheck");
+	assert!(!status.success(), "{status}");
+}
+
+#[tokio::test]
+async fn shutdown_closes_an_open_stream_within_the_grace_period() {
+	let server = start_server().await;
+	let mut stream = open_stream(&client(), &server.url("/mcp")).await;
+
+	server.shutdown.cancel();
+	let grace = Duration::from_millis(GRACE_MS);
+	tokio::time::timeout(grace / 2, async {
+		// The stream ends with `None`, or fails when the connection drops.
+		while let Ok(Some(_)) = stream.chunk().await {}
+	})
+	.await
+	.expect("the stream closes well within the grace period, not by the forced stop");
+	let result = tokio::time::timeout(grace, server.task)
+		.await
+		.expect("the server stops within the grace period")
+		.expect("server task");
+	assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test]
+async fn bind_failure_names_the_address() {
+	let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+	let address = occupied.local_addr().expect("local address");
+	let directory = tempfile::tempdir().expect("temporary directory");
+	let config = write_config(directory.path(), address);
+	let output = within(
+		"serve",
+		Command::new(env!("CARGO_BIN_EXE_location-mcp"))
+			.args(["serve", "--transport", "http", "--config"])
+			.arg(&config)
+			.output(),
+	)
+	.await
+	.expect("run location-mcp");
+	assert!(!output.status.success(), "{}", output.status);
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(stderr.contains(&format!("binding {address}")), "{stderr}");
+}

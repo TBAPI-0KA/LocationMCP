@@ -4,7 +4,7 @@
 
 ## 2. Commit "Add MCP server workspace" — archives `add-mcp-workspace`
 
-- [ ] 2.1 Implement `add-mcp-workspace` and archive it
+- [x] 2.1 Implement `add-mcp-workspace` and archive it
 
 ## 3. Commit "Add container stack and scripts" — archives `add-container-stack` and this change
 

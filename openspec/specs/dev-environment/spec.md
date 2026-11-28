@@ -50,3 +50,12 @@ Every script in `scripts/` SHALL run unchanged under Bash on Linux and macOS and
 
 - **WHEN** a script needs Docker and the daemon is not running
 - **THEN** it exits with a non-zero status and says that Docker is not running
+
+### Requirement: Rust static checks
+
+For the Cargo workspace, the static group of `scripts/test.sh` SHALL check formatting with rustfmt and lint every target with Clippy, warnings denied, and SHALL fail on any finding.
+
+#### Scenario: Clippy warning
+
+- **WHEN** a crate triggers a Clippy warning
+- **THEN** the static group fails and names the file and line

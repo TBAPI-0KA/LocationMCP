@@ -41,6 +41,20 @@ With `serve --transport http` the server SHALL serve Streamable HTTP at `/mcp` o
 - **WHEN** a client POSTs an `initialize` request for 2025-11-25
 - **THEN** the response carries an `Mcp-Session-Id` header, and later requests in that session succeed
 
+### Requirement: Request limits
+
+The HTTP transport SHALL answer 413 to a body above `max_body_bytes`, SHALL cut off a request whose headers or body take longer than `receive_timeout_ms` to arrive, and SHALL NOT time responses.
+
+#### Scenario: Oversized body
+
+- **WHEN** a client POSTs a body above the limit
+- **THEN** the response is 413
+
+#### Scenario: Stalled body
+
+- **WHEN** a client stops sending a request body
+- **THEN** the server answers 408 after the timeout and closes the connection
+
 ### Requirement: Host and Origin validation
 
 The HTTP transport SHALL answer 403 to any request to `/mcp` whose `Host` is not in the configured host allowlist, or whose `Origin` header is present and not in the configured origin allowlist. A request without an `Origin` header SHALL pass the origin check.

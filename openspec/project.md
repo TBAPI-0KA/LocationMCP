@@ -69,6 +69,8 @@ The MCP server calls the service over REST and follows one server-sent event str
 - Snapshot: the MCP surface — tool, prompt and resource-template listings — so contract changes are deliberate.
 - End-to-end: the Compose stack driven by an MCP client over stdio and Streamable HTTP.
 
+Tests live outside the sources and mirror their structure: `test/unit` and `test/integration` in each Bun app, `tests/unit` and `tests/integration` in each crate.
+
 Tests wait on conditions with deadlines, never on fixed sleeps.
 
 ## Security baseline
