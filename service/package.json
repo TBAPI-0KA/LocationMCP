@@ -13,6 +13,8 @@
 			"@types/bun": "1.4.5",
 			"awilix": "14.0.1",
 			"eslint": "10.16.0",
+			"fast-check": "4.11.0",
+			"geographiclib-geodesic": "2.2.0",
 			"hono": "4.13.23",
 			"jiti": "2.7.0",
 			"pg": "8.23.1",
@@ -27,9 +29,9 @@
 		"format": "biome check --write .",
 		"check:format": "biome check .",
 		"check:lint": "eslint .",
-		"check:types": "tsc --noEmit -p apps/location-service",
-		"test:unit": "bun test apps/location-service/test/unit",
-		"test:integration": "bun test apps/location-service/test/integration"
+		"check:types": "bun run --filter './apps/*' --filter './packages/*' check:types",
+		"test:unit": "bun test test/unit",
+		"test:integration": "bun test test/integration"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "catalog:",

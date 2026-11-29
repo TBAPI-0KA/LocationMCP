@@ -1,6 +1,6 @@
 ## 1. Commit "Add geodesy package" — archives `add-geodesy-package`
 
-- [ ] 1.1 Implement `add-geodesy-package` and archive it
+- [x] 1.1 Implement `add-geodesy-package` and archive it
 
 ## 2. Commit "Add API contracts package" — archives `add-api-contracts`
 

@@ -3,7 +3,8 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"start": "bun run src/main.ts"
+		"start": "bun run src/main.ts",
+		"check:types": "tsc --noEmit -p ."
 	},
 	"dependencies": {
 		"@hono/zod-openapi": "catalog:",

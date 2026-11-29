@@ -17,7 +17,7 @@ To develop and test, additionally:
 
 ## Repository layout
 
-- `service/`: Bun workspace with the location service (`apps/location-service`).
+- `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`).
 - `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate and the `location-mcp-server` library crate.
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
@@ -184,7 +184,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 
 Where tests live:
 
-- Service: `service/apps/location-service/test/unit/` and `test/integration/`, with shared helpers in `test/support.ts`. From `service/`, `bun run test:unit` and `bun run test:integration` run each directory, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
+- Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
 - MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 

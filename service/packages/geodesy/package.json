@@ -1,0 +1,17 @@
+{
+	"name": "@location-mcp/geodesy",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"check:types": "tsc --noEmit -p ."
+	},
+	"dependencies": {
+		"geographiclib-geodesic": "catalog:"
+	},
+	"devDependencies": {
+		"fast-check": "catalog:"
+	}
+}
