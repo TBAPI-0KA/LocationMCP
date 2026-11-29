@@ -4,7 +4,7 @@
 
 ## 2. Commit "Add API contracts package" — archives `add-api-contracts`
 
-- [ ] 2.1 Implement `add-api-contracts` and archive it
+- [x] 2.1 Implement `add-api-contracts` and archive it
 
 ## 3. Commit "Add measurement endpoints" — archives `add-measurement-endpoints`
 

@@ -8,6 +8,7 @@
 	},
 	"dependencies": {
 		"@hono/zod-openapi": "catalog:",
+		"@location-mcp/contracts": "workspace:*",
 		"awilix": "catalog:",
 		"hono": "catalog:",
 		"pg": "catalog:",

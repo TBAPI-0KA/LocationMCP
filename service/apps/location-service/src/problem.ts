@@ -1,12 +1,8 @@
-/** RFC 9457 problem details. Plain HTTP errors use the `about:blank` type. */
-export interface ProblemDetails {
-	type: string;
-	title: string;
-	status: number;
-	detail?: string | undefined;
-}
+import type { ProblemDetails } from "@location-mcp/contracts";
+import { PROBLEM_CONTENT_TYPE } from "@location-mcp/contracts";
 
-export const PROBLEM_CONTENT_TYPE: string = "application/problem+json";
+export type { ProblemDetails };
+export { PROBLEM_CONTENT_TYPE };
 
 const TITLES: Readonly<Record<number, string>> = {
 	400: "Bad Request",

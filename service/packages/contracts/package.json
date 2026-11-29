@@ -1,0 +1,15 @@
+{
+	"name": "@location-mcp/contracts",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"check:types": "tsc --noEmit -p ."
+	},
+	"dependencies": {
+		"@hono/zod-openapi": "catalog:",
+		"zod": "catalog:"
+	}
+}
