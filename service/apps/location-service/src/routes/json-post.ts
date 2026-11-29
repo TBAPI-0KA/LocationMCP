@@ -1,26 +1,16 @@
-import type { RouteConfig } from "@hono/zod-openapi";
 import { createRoute } from "@hono/zod-openapi";
-import {
-	PROBLEM_CONTENT_TYPE,
-	problemDetailsSchema,
-	validationProblemSchema,
-} from "@location-mcp/contracts";
 import type { z } from "zod";
+import type { ApiRoute, JsonBody } from "./openapi.ts";
+import {
+	INVALID_BODY_RESPONSE,
+	jsonBody,
+	jsonResponseConfig,
+	TOO_LARGE_RESPONSE,
+	UNEXPECTED_ERROR_RESPONSE,
+} from "./openapi.ts";
 
 /** A POST route with a required JSON body; the type is what makes `c.req.valid("json")` typed. */
-/*
- * Not an intersection with RouteConfig: its index-signature content type would hide the media
- * type from the handler typing.
- */
-export type JsonPostRoute<Body> = Omit<RouteConfig, "method" | "request"> & {
-	method: "post";
-	request: {
-		body: {
-			required: true;
-			content: { "application/json": { schema: z.ZodType<Body> } };
-		};
-	};
-};
+export type JsonPostRoute<Body> = ApiRoute<"post", { body: JsonBody<Body> }>;
 
 export interface JsonPostRouteOptions<Body> {
 	path: string;
@@ -40,31 +30,12 @@ export function jsonPostRoute<Body>(
 		path: options.path,
 		tags: [options.tag],
 		summary: options.summary,
-		request: {
-			body: {
-				required: true,
-				content: { "application/json": { schema: options.requestSchema } },
-			},
-		},
+		request: { body: jsonBody(options.requestSchema) },
 		responses: {
-			200: {
-				description: options.resultDescription,
-				content: { "application/json": { schema: options.resultSchema } },
-			},
-			400: {
-				description: "The request does not match the schema, or is not JSON.",
-				content: {
-					[PROBLEM_CONTENT_TYPE]: { schema: validationProblemSchema },
-				},
-			},
-			413: {
-				description: "The request body exceeds the configured limit.",
-				content: { [PROBLEM_CONTENT_TYPE]: { schema: problemDetailsSchema } },
-			},
-			500: {
-				description: "An unexpected error occurred.",
-				content: { [PROBLEM_CONTENT_TYPE]: { schema: problemDetailsSchema } },
-			},
+			200: jsonResponseConfig(options.resultDescription, options.resultSchema),
+			400: INVALID_BODY_RESPONSE,
+			413: TOO_LARGE_RESPONSE,
+			500: UNEXPECTED_ERROR_RESPONSE,
 		},
 	});
 }

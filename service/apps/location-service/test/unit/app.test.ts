@@ -12,7 +12,7 @@ import type { App } from "../../src/app.ts";
 import { createApp } from "../../src/app.ts";
 import type { ServiceConfig } from "../../src/config.ts";
 import type { IDatabaseProbe } from "../../src/database.ts";
-import { PROBLEM_CONTENT_TYPE } from "../../src/problem.ts";
+import { PROBLEM_CONTENT_TYPE, ProblemError } from "../../src/problem.ts";
 import type { IConversionService } from "../../src/services/conversion-service.ts";
 import type { TestContainer } from "../support.ts";
 import { BASE_CONFIG, createTestContainer } from "../support.ts";
@@ -140,6 +140,28 @@ describe("error handling", () => {
 			title: "Bad Request",
 			status: 400,
 			detail: "Nope",
+		});
+	});
+
+	test("a problem error is answered with its problem details", async () => {
+		const { container }: TestContainer = createTestContainer();
+		const app: App = createApp(container.cradle);
+		app.get("/taken", (): Response => {
+			throw new ProblemError({
+				type: "/api/v1/problems/place-name-taken",
+				title: "Place Name Taken",
+				status: 409,
+				detail: "Another place has this name.",
+			});
+		});
+		const response: Response = await app.request("/taken");
+		expect(response.status).toBe(409);
+		expect(response.headers.get("content-type")).toBe(PROBLEM_CONTENT_TYPE);
+		expect(await response.json()).toEqual({
+			type: "/api/v1/problems/place-name-taken",
+			title: "Place Name Taken",
+			status: 409,
+			detail: "Another place has this name.",
 		});
 	});
 

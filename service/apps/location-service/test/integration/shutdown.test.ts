@@ -4,6 +4,7 @@ import type { DataSource } from "typeorm";
 import type { App } from "../../src/app.ts";
 import { createApp } from "../../src/app.ts";
 import type { ServiceConfig } from "../../src/config.ts";
+import { migrateDatabase } from "../../src/database.ts";
 import type { IRunningService } from "../../src/service.ts";
 import { startService } from "../../src/service.ts";
 import type { TestContainer } from "../support.ts";
@@ -33,6 +34,8 @@ async function startSlowService(graceMs?: number): Promise<SlowService> {
 		},
 	});
 	const dataSource: DataSource = container.cradle.dataSource;
+	// Connects as startup does, so there is something to close.
+	await migrateDatabase(dataSource);
 	const app: App = createApp(container.cradle);
 
 	let handling: boolean = false;
@@ -48,9 +51,6 @@ async function startSlowService(graceMs?: number): Promise<SlowService> {
 
 	const service: IRunningService = startService(container, app);
 	const base: string = `http://127.0.0.1:${String(service.port)}`;
-
-	// Opens the database connection, so there is something to close.
-	expect((await fetch(`${base}/health/ready`)).status).toBe(200);
 	expect(dataSource.isInitialized).toBe(true);
 
 	return {

@@ -4,7 +4,7 @@ export interface SinCos {
 	readonly c: number;
 }
 
-const DEGREE: number = Math.PI / 180;
+export const DEGREE: number = Math.PI / 180;
 
 /** The angle of the vector (x, y) in degrees, in [−180, 180]. */
 export function atan2d(y: number, x: number): number {

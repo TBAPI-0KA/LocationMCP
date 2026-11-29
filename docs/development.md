@@ -80,6 +80,8 @@ The service answers under `http://127.0.0.1:43260/api/v1`. Errors are RFC 9457 p
 - `POST /api/v1/conversions`: one point between `llh`, `ecef` and `enu`; `origin` is required when either frame is `enu`.
 - `POST /api/v1/geodesy/distance`: `geodesic` (default), `haversine` or `chord`, with azimuths where defined.
 - `POST /api/v1/geodesy/destination` and `POST /api/v1/geodesy/area`.
+- `GET /api/v1/places` (pages of up to `limit` places; pass the returned `nextCursor` as `cursor` for the next page) and `POST /api/v1/places`; `GET`, `PATCH` and `DELETE /api/v1/places/{id}`. Names are unique regardless of case.
+- `GET /api/v1/places/nearby?latitude=…&longitude=…&radius=…`: places within `radius` meters, nearest first, each with its geodesic distance.
 - `GET /api/v1/openapi.json`: the OpenAPI 3.1 document, generated from the request and response schemas.
 
 ```bash
@@ -142,6 +144,8 @@ bun run --cwd apps/location-service start --config ../../../config/location-serv
 ```
 
 The relative config path resolves against `service/apps/location-service`, where `bun run --cwd` runs the script. The service reports version `dev`, because there is no `VERSION` file next to `src/main.ts`. Stop it with Ctrl+C.
+
+The service needs its database to start: before it listens, it connects and applies the pending migrations, each in its own transaction. When the database is unreachable or a migration fails, it logs the error and exits with status 1. In the stack, Compose starts the service only once PostgreSQL is healthy.
 
 The MCP server, with cargo:
 

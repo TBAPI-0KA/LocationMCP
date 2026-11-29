@@ -12,7 +12,7 @@
 
 ## 4. Commit "Add saved places" — archives `add-places`
 
-- [ ] 4.1 Implement `add-places` and archive it
+- [x] 4.1 Implement `add-places` and archive it
 
 ## 5. Commit "Add batch conversion jobs" — archives `add-batch-jobs`
 

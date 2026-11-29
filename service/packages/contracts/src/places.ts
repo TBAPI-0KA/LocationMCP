@@ -133,28 +133,44 @@ export const placePatchSchema: z.ZodType<PlacePatch> = z
 	)
 	.openapi("PlacePatch");
 
-export const placeIdParamsSchema: z.ZodType<PlaceIdParams> = z.object({
-	id: idSchema.openapi({ param: { name: "id", in: "path" } }),
-});
+// Route parameters must be Zod objects, so the parameter schemas keep that type; `satisfies`
+// still checks them against their DTOs.
 
-export const placeListQuerySchema: z.ZodType<PlaceListQuery> = z.object({
+export const placeIdParamsSchema: z.ZodObject<{ id: z.ZodType<string> }> =
+	z.object({
+		id: idSchema.openapi({ param: { name: "id", in: "path" } }),
+	}) satisfies z.ZodType<PlaceIdParams>;
+
+export const placeListQuerySchema: z.ZodObject<{
+	limit: z.ZodType<number>;
+	cursor: z.ZodOptional<z.ZodType<string>>;
+}> = z.object({
 	limit: pageLimitSchema,
 	cursor: cursorSchema.optional(),
-});
+}) satisfies z.ZodType<PlaceListQuery>;
 
 export const placeListSchema: z.ZodType<PlaceList> = z
 	.object({ items: z.array(placeSchema), nextCursor: cursorSchema.optional() })
 	.openapi("PlaceList");
 
-export const nearbyQuerySchema: z.ZodType<NearbyQuery> = z.object({
+/** Just above the longest geodesic on WGS 84, half a meridian: 20,003.93 km. */
+const MAX_RADIUS: number = 2.1e7;
+
+export const nearbyQuerySchema: z.ZodObject<{
+	latitude: z.ZodType<number>;
+	longitude: z.ZodType<number>;
+	radius: z.ZodType<number>;
+	limit: z.ZodType<number>;
+}> = z.object({
 	latitude: z.coerce.number().min(-90).max(90),
 	longitude: z.coerce.number().min(-180).max(180),
 	radius: z.coerce
 		.number()
 		.gt(0)
-		.openapi({ description: "Meters, more than 0." }),
+		.max(MAX_RADIUS)
+		.openapi({ description: "Meters, in (0, 2.1e7]." }),
 	limit: pageLimitSchema,
-});
+}) satisfies z.ZodType<NearbyQuery>;
 
 export const nearbyPlaceListSchema: z.ZodType<NearbyPlaceList> = z
 	.object({

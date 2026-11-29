@@ -212,6 +212,18 @@ describe("nearbyQuerySchema", () => {
 		).toBe(true);
 	});
 
+	test("radius at most 2.1e7 meters, just above the longest geodesic", () => {
+		const base: object = { latitude: "0", longitude: "0" };
+		expect(
+			nearbyQuerySchema.safeParse({ ...base, radius: "21000000" }).success,
+		).toBe(true);
+		for (const radius of ["21000000.001", "1e300"]) {
+			expect(issuePaths(nearbyQuerySchema, { ...base, radius })).toEqual([
+				"radius",
+			]);
+		}
+	});
+
 	test("validates the coordinates", () => {
 		expect(
 			issuePaths(nearbyQuerySchema, {

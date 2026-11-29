@@ -7,6 +7,7 @@ import type { Cradle } from "../../src/container.ts";
 import { PROBLEM_CONTENT_TYPE } from "../../src/problem.ts";
 import type { TestContainer } from "../support.ts";
 import { createTestContainer, loadTestConfig } from "../support.ts";
+import { migratedContainer } from "./support.ts";
 
 const containers: AwilixContainer<Cradle>[] = [];
 
@@ -38,7 +39,10 @@ describe("health against the test database", () => {
 	test("readiness is 200 against location_test", async () => {
 		const config: ServiceConfig = await loadTestConfig();
 		expect(config.database.name).toBe("location_test");
-		const app: App = appFor(config);
+		// Startup connects the data source; the probe only queries through it.
+		const container: AwilixContainer<Cradle> = await migratedContainer();
+		containers.push(container);
+		const app: App = createApp(container.cradle);
 		for (let attempt: number = 0; attempt < 2; attempt++) {
 			const response: Response = await app.request("/health/ready");
 			expect(response.status).toBe(200);

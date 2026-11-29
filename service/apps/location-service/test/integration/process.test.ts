@@ -1,8 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AwilixContainer } from "awilix";
+import type { DataSource } from "typeorm";
+import type { Cradle } from "../../src/container.ts";
 import { REPO_ROOT, SERVICE_ROOT, waitFor } from "../support.ts";
+import {
+	appliedMigrations,
+	migratedContainer,
+	tableExists,
+} from "./support.ts";
 
 const ENTRY_POINT: string = join(
 	SERVICE_ROOT,
@@ -16,6 +24,9 @@ const DOTENV_PROBE: string =
 	"console.log(process.env.LOCATION_SERVICE_DOTENV_PROBE ?? 'unset')";
 
 type Child = Bun.Subprocess<"ignore", "pipe", "pipe">;
+
+/** Startup loads the app, connects and migrates; the tests that wait for it outlast its deadline. */
+const STARTUP_TIMEOUT_MS: number = 15000;
 
 function spawn(args: string[], cwd: string): Child {
 	return Bun.spawn([process.execPath, ...args], {
@@ -39,7 +50,19 @@ async function stdoutOf(args: string[], cwd: string): Promise<string> {
 	return (await new Response(child.stdout).text()).trim();
 }
 
-test("the entry point listens on the configured port and reports its version", async () => {
+interface ConfigFile {
+	path: string;
+	/** The free port the service is to listen on. */
+	port: number;
+}
+
+interface ConfigChanges {
+	databasePort?: number;
+	logLevel?: string;
+}
+
+/** The test configuration on a free port, with the changes applied. */
+async function configFile(changes: ConfigChanges = {}): Promise<ConfigFile> {
 	const probe: Bun.Server<undefined> = Bun.serve({
 		port: 0,
 		fetch: (): Response => new Response(""),
@@ -47,20 +70,33 @@ test("the entry point listens on the configured port and reports its version", a
 	const port: number = probe.port ?? 0;
 	await probe.stop(true);
 
-	const template: string = await readFile(
-		join(REPO_ROOT, "config", "location-service.test.toml"),
-		"utf8",
-	);
-	const file: string = join(
+	let text: string = (
+		await readFile(
+			join(REPO_ROOT, "config", "location-service.test.toml"),
+			"utf8",
+		)
+	).replace("port = 43260", `port = ${String(port)}`);
+	if (changes.databasePort !== undefined) {
+		text = text.replace(
+			"port = 43262",
+			`port = ${String(changes.databasePort)}`,
+		);
+	}
+	if (changes.logLevel !== undefined) {
+		text = text.replace(`level = "silent"`, `level = "${changes.logLevel}"`);
+	}
+	const path: string = join(
 		await mkdtemp(join(tmpdir(), "location-service-")),
 		"service.toml",
 	);
-	await writeFile(
-		file,
-		template.replace("port = 43260", `port = ${String(port)}`),
-	);
+	await writeFile(path, text);
+	return { path, port };
+}
 
-	const child: Child = spawn([ENTRY_POINT, "--config", file], SERVICE_ROOT);
+/** Starts the entry point, waits for its /health and stops it again; answers the health body. */
+async function healthOfEntryPoint(): Promise<unknown> {
+	const { path, port }: ConfigFile = await configFile();
+	const child: Child = spawn([ENTRY_POINT, "--config", path], SERVICE_ROOT);
 	try {
 		let body: unknown;
 		await waitFor(async (): Promise<boolean> => {
@@ -73,11 +109,91 @@ test("the entry point listens on the configured port and reports its version", a
 				return false;
 			}
 		}, 10000);
-		expect(body).toEqual({ status: "ok", version: "dev" });
+		return body;
 	} finally {
 		child.kill();
 		await child.exited;
 	}
+}
+
+test(
+	"the entry point listens on the configured port and reports its version",
+	async () => {
+		expect(await healthOfEntryPoint()).toEqual({
+			status: "ok",
+			version: "dev",
+		});
+	},
+	STARTUP_TIMEOUT_MS,
+);
+
+describe("migrations at startup", () => {
+	let container: AwilixContainer<Cradle>;
+	let dataSource: DataSource;
+
+	beforeAll(async (): Promise<void> => {
+		container = await migratedContainer();
+		dataSource = container.cradle.dataSource;
+	});
+
+	afterAll(async (): Promise<void> => {
+		await container.dispose();
+	});
+
+	test(
+		"an emptied database gets its tables before the service listens",
+		async () => {
+			await dataSource.dropDatabase();
+			expect(await tableExists(dataSource, "places")).toBe(false);
+			expect(await healthOfEntryPoint()).toMatchObject({ status: "ok" });
+			expect(await tableExists(dataSource, "places")).toBe(true);
+			expect(await appliedMigrations(dataSource)).toEqual([
+				"CreatePlaces1795996800000",
+			]);
+		},
+		STARTUP_TIMEOUT_MS,
+	);
+
+	test(
+		"a migrated database gets no migration, and the service listens",
+		async () => {
+			await dataSource.runMigrations();
+			const before: unknown = await dataSource.query(
+				`SELECT * FROM "migrations" ORDER BY "id"`,
+			);
+			expect(await healthOfEntryPoint()).toMatchObject({ status: "ok" });
+			expect(
+				await dataSource.query(`SELECT * FROM "migrations" ORDER BY "id"`),
+			).toEqual(before);
+		},
+		STARTUP_TIMEOUT_MS,
+	);
+
+	test(
+		"an unreachable database stops the service with status 1 before it listens",
+		async () => {
+			// 43269 is reserved for the project and nothing listens on it.
+			const { path }: ConfigFile = await configFile({
+				databasePort: 43269,
+				logLevel: "info",
+			});
+			const child: Child = spawn([ENTRY_POINT, "--config", path], SERVICE_ROOT);
+			const [stdout, exitCode]: [string, number] = await Promise.all([
+				new Response(child.stdout).text(),
+				child.exited,
+			]);
+			expect(exitCode).toBe(1);
+			const messages: unknown[] = stdout
+				.trim()
+				.split("\n")
+				.map(
+					(line: string): unknown => (JSON.parse(line) as { msg: unknown }).msg,
+				);
+			expect(messages).toContain("Database migration failed");
+			expect(messages).not.toContain("Listening");
+		},
+		STARTUP_TIMEOUT_MS,
+	);
 });
 
 describe("entry point", () => {

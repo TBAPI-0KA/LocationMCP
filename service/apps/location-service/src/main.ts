@@ -3,6 +3,7 @@ import type { ServiceConfig } from "./config.ts";
 import { ConfigError, loadConfig, parseConfigPath } from "./config.ts";
 import type { Cradle } from "./container.ts";
 import { buildContainer } from "./container.ts";
+import { migrateDatabase } from "./database.ts";
 import type { IRunningService } from "./service.ts";
 import { startService } from "./service.ts";
 import type { VersionInfo } from "./version.ts";
@@ -21,6 +22,12 @@ try {
 
 const version: VersionInfo = await readVersion(import.meta.dir);
 const container: AwilixContainer<Cradle> = buildContainer(config, version);
+try {
+	await migrateDatabase(container.cradle.dataSource);
+} catch (error: unknown) {
+	container.cradle.logger.fatal({ err: error }, "Database migration failed");
+	process.exit(1);
+}
 const service: IRunningService = startService(container);
 container.cradle.logger.info(
 	{ host: config.http.host, port: service.port, version: version.commit },

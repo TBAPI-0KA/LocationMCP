@@ -10,6 +10,7 @@ import type { IDatabaseProbe } from "../src/database.ts";
 import { createLogger } from "../src/logger.ts";
 import type { IConversionService } from "../src/services/conversion-service.ts";
 import type { IMeasurementService } from "../src/services/measurement-service.ts";
+import type { IPlaceService } from "../src/services/place-service.ts";
 import type { VersionInfo } from "../src/version.ts";
 import { DEV_VERSION } from "../src/version.ts";
 
@@ -46,6 +47,7 @@ export interface TestContainerOptions {
 	databaseProbe?: IDatabaseProbe;
 	conversionService?: IConversionService;
 	measurementService?: IMeasurementService;
+	placeService?: IPlaceService;
 }
 
 export interface TestContainer {
@@ -85,7 +87,20 @@ export function createTestContainer(
 			measurementService: asValue(options.measurementService),
 		});
 	}
+	if (options.placeService !== undefined) {
+		container.register({ placeService: asValue(options.placeService) });
+	}
 	return { container, logs };
+}
+
+/** The reason the promise rejects with; fails when it resolves. */
+export async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+	try {
+		await promise;
+	} catch (error: unknown) {
+		return error;
+	}
+	throw new Error("Expected the promise to reject.");
 }
 
 /** Polls until the condition holds, failing at the deadline instead of sleeping a fixed time. */

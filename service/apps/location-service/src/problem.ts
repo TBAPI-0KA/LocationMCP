@@ -22,6 +22,16 @@ const TITLES: Readonly<Record<number, string>> = {
 	503: "Service Unavailable",
 };
 
+/** An outcome a service reports to the client: the app answers with its problem details. */
+export class ProblemError extends Error {
+	public readonly problem: ProblemDetails;
+
+	public constructor(problem: ProblemDetails) {
+		super(problem.detail ?? problem.title);
+		this.problem = problem;
+	}
+}
+
 export function toProblem(status: number, detail?: string): ProblemDetails {
 	const problem: ProblemDetails = {
 		type: "about:blank",
@@ -69,6 +79,13 @@ export function toValidationProblem(
 			});
 		},
 	);
+	return validationProblem(errors);
+}
+
+/** Validation problem details listing the invalid fields. */
+export function validationProblem(
+	errors: ValidationErrorItem[],
+): ValidationProblem {
 	return {
 		type: PROBLEM_TYPES.validationError,
 		title: PROBLEM_TITLES.validationError,

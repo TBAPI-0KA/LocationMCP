@@ -4,11 +4,17 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { z } from "zod";
 import type { Cradle } from "./container.ts";
-import { problemResponse, toProblem, toValidationProblem } from "./problem.ts";
+import {
+	ProblemError,
+	problemResponse,
+	toProblem,
+	toValidationProblem,
+} from "./problem.ts";
 import { registerConversionRoutes } from "./routes/conversions.ts";
 import { registerDocsRoutes } from "./routes/docs.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
 import { registerMeasurementRoutes } from "./routes/measurements.ts";
+import { registerPlaceRoutes } from "./routes/places.ts";
 
 export type App = OpenAPIHono;
 
@@ -21,6 +27,7 @@ export function createApp(
 		| "databaseProbe"
 		| "conversionService"
 		| "measurementService"
+		| "placeService"
 	>,
 ): App {
 	const app: App = new OpenAPIHono<Env>({
@@ -59,6 +66,9 @@ export function createApp(
 
 	app.notFound((): Response => problemResponse(toProblem(404)));
 	app.onError((error: Error): Response => {
+		if (error instanceof ProblemError) {
+			return problemResponse(error.problem);
+		}
 		if (error instanceof HTTPException) {
 			return problemResponse(toProblem(error.status, error.message));
 		}
@@ -69,6 +79,7 @@ export function createApp(
 	registerHealthRoutes(app, cradle);
 	registerConversionRoutes(app, cradle);
 	registerMeasurementRoutes(app, cradle);
+	registerPlaceRoutes(app, cradle);
 	registerDocsRoutes(app, cradle);
 	return app;
 }

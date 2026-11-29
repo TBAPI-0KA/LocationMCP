@@ -9,7 +9,10 @@ import { createTestContainer } from "../support.ts";
 interface Operation {
 	responses?: Record<
 		string,
-		{ content?: Record<string, { schema?: unknown }> }
+		{
+			content?: Record<string, { schema?: unknown }>;
+			headers?: Record<string, unknown>;
+		}
 	>;
 }
 
@@ -100,6 +103,44 @@ describe("OpenAPI document", () => {
 		expect(documented).toContain("POST /api/v1/geodesy/distance");
 		expect(documented).toContain("POST /api/v1/geodesy/destination");
 		expect(documented).toContain("POST /api/v1/geodesy/area");
+		for (const route of [
+			"GET /api/v1/places",
+			"POST /api/v1/places",
+			"GET /api/v1/places/nearby",
+			"GET /api/v1/places/{id}",
+			"PATCH /api/v1/places/{id}",
+			"DELETE /api/v1/places/{id}",
+		]) {
+			expect(documented).toContain(route);
+		}
+	});
+
+	test("describes the name conflicts of places with the place-name-taken problem", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		for (const [path, method] of [
+			["/api/v1/places", "post"],
+			["/api/v1/places/{id}", "patch"],
+		] as const) {
+			const content: { schema?: unknown } | undefined =
+				document.paths[path]?.[method]?.responses?.["409"]?.content?.[
+					"application/problem+json"
+				];
+			expect(content).toBeDefined();
+			const properties: Record<string, unknown> = resolve(
+				document,
+				content?.schema,
+			)["properties"] as Record<string, unknown>;
+			expect(properties["type"]).toMatchObject({
+				enum: ["/api/v1/problems/place-name-taken"],
+			});
+		}
+	});
+
+	test("documents the Location of a created place", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		expect(
+			document.paths["/api/v1/places"]?.["post"]?.responses?.["201"]?.headers,
+		).toHaveProperty("Location");
 	});
 
 	test("describes the 400 of the conversion endpoint with the validation problem", async () => {

@@ -132,7 +132,7 @@ Place names SHALL be unique regardless of letter case: creating a place with, or
 
 ### Requirement: Nearby places
 
-`GET /api/v1/places/nearby` SHALL answer with `items`, the places within `radius` meters (more than 0) of the point (`latitude`, `longitude`) by geodesic distance, heights ignored, nearest first and at most `limit` (1 to 100, default 50), each item holding the `place` and its `distance` in meters.
+`GET /api/v1/places/nearby` SHALL answer with `items`, the places within `radius` meters (more than 0 and at most 2.1e7, just above the longest WGS 84 geodesic) of the point (`latitude`, `longitude`) by geodesic distance, heights ignored, nearest first and at most `limit` (1 to 100, default 50), each item holding the `place` and its `distance` in meters.
 
 #### Scenario: Order and distances
 
