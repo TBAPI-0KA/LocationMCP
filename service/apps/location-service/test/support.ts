@@ -8,6 +8,8 @@ import type { Cradle } from "../src/container.ts";
 import { buildContainer } from "../src/container.ts";
 import type { IDatabaseProbe } from "../src/database.ts";
 import { createLogger } from "../src/logger.ts";
+import type { IConversionService } from "../src/services/conversion-service.ts";
+import type { IMeasurementService } from "../src/services/measurement-service.ts";
 import type { VersionInfo } from "../src/version.ts";
 import { DEV_VERSION } from "../src/version.ts";
 
@@ -15,7 +17,13 @@ export const SERVICE_ROOT: string = join(import.meta.dir, "..", "..", "..");
 export const REPO_ROOT: string = join(SERVICE_ROOT, "..");
 
 export const BASE_CONFIG: ServiceConfig = {
-	http: { host: "127.0.0.1", port: 0, shutdown_grace_ms: 1000 },
+	http: {
+		host: "127.0.0.1",
+		port: 0,
+		shutdown_grace_ms: 1000,
+		max_body_bytes: 1048576,
+		idle_timeout_ms: 30000,
+	},
 	database: {
 		host: "127.0.0.1",
 		port: 43262,
@@ -36,6 +44,8 @@ export interface TestContainerOptions {
 	config?: ServiceConfig;
 	version?: VersionInfo;
 	databaseProbe?: IDatabaseProbe;
+	conversionService?: IConversionService;
+	measurementService?: IMeasurementService;
 }
 
 export interface TestContainer {
@@ -64,6 +74,16 @@ export function createTestContainer(
 	});
 	if (options.databaseProbe !== undefined) {
 		container.register({ databaseProbe: asValue(options.databaseProbe) });
+	}
+	if (options.conversionService !== undefined) {
+		container.register({
+			conversionService: asValue(options.conversionService),
+		});
+	}
+	if (options.measurementService !== undefined) {
+		container.register({
+			measurementService: asValue(options.measurementService),
+		});
 	}
 	return { container, logs };
 }

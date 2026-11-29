@@ -23,6 +23,9 @@ class RunningService implements IRunningService {
 			hostname: http.host,
 			port: http.port,
 			fetch: app.fetch,
+			// Hono's body limit answers with problem details; Bun's own would answer an empty 413.
+			maxRequestBodySize: Number.MAX_SAFE_INTEGER,
+			idleTimeout: http.idle_timeout_ms / 1000,
 		});
 	}
 

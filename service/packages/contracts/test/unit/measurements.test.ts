@@ -82,9 +82,21 @@ describe("destinationRequestSchema", () => {
 			destinationRequestSchema.safeParse({
 				origin: A,
 				azimuth: 359.999,
-				distance: 1e7,
+				distance: 1e9,
 			}).success,
 		).toBe(true);
+	});
+
+	test("rejects a distance beyond 1e9 meters", () => {
+		for (const distance of [1e9 + 1, 1e308]) {
+			expect(
+				issuePaths(destinationRequestSchema, {
+					origin: A,
+					azimuth: 0,
+					distance,
+				}),
+			).toEqual(["distance"]);
+		}
 	});
 
 	test("rejects an azimuth outside [0, 360), a negative distance and unknown members", () => {

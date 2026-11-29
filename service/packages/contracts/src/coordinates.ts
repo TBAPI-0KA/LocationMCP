@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 
-/** Bound of heights and of ECEF and ENU components, in meters. */
+/** Bound of heights, of ECEF and ENU components and of destination distances, in meters. */
 export const COORDINATE_LIMIT: number = 1e9;
 
 export const FRAMES: readonly ["llh", "ecef", "enu"] = ["llh", "ecef", "enu"];

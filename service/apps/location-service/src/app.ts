@@ -1,22 +1,38 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context, Env, Next } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
+import type { z } from "zod";
 import type { Cradle } from "./container.ts";
-import { problemResponse, toProblem } from "./problem.ts";
+import { problemResponse, toProblem, toValidationProblem } from "./problem.ts";
+import { registerConversionRoutes } from "./routes/conversions.ts";
+import { registerDocsRoutes } from "./routes/docs.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
+import { registerMeasurementRoutes } from "./routes/measurements.ts";
 
 export type App = OpenAPIHono;
 
 export function createApp(
-	cradle: Pick<Cradle, "logger" | "version" | "databaseProbe">,
+	cradle: Pick<
+		Cradle,
+		| "config"
+		| "logger"
+		| "version"
+		| "databaseProbe"
+		| "conversionService"
+		| "measurementService"
+	>,
 ): App {
 	const app: App = new OpenAPIHono<Env>({
-		defaultHook: (result: { success: boolean }): Response | undefined =>
+		defaultHook: (
+			result: { target: string } & (
+				| { success: true }
+				| { success: false; error: z.ZodError }
+			),
+		): Response | undefined =>
 			result.success
 				? undefined
-				: problemResponse(
-						toProblem(400, "The request does not match the expected schema."),
-					),
+				: problemResponse(toValidationProblem(result.error, result.target)),
 	});
 
 	app.use(async (c: Context, next: Next): Promise<void> => {
@@ -33,6 +49,14 @@ export function createApp(
 		);
 	});
 
+	// Bun's own limit is lifted (see service.ts), so this is the one that answers.
+	app.use(
+		bodyLimit({
+			maxSize: cradle.config.http.max_body_bytes,
+			onError: (): Response => problemResponse(toProblem(413)),
+		}),
+	);
+
 	app.notFound((): Response => problemResponse(toProblem(404)));
 	app.onError((error: Error): Response => {
 		if (error instanceof HTTPException) {
@@ -43,5 +67,8 @@ export function createApp(
 	});
 
 	registerHealthRoutes(app, cradle);
+	registerConversionRoutes(app, cradle);
+	registerMeasurementRoutes(app, cradle);
+	registerDocsRoutes(app, cradle);
 	return app;
 }

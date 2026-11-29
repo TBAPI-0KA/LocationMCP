@@ -1,5 +1,9 @@
 import { z } from "@hono/zod-openapi";
-import { type LlhPoint, llhPointSchema } from "./coordinates.ts";
+import {
+	COORDINATE_LIMIT,
+	type LlhPoint,
+	llhPointSchema,
+} from "./coordinates.ts";
 
 export const DISTANCE_METHODS: readonly ["geodesic", "haversine", "chord"] = [
 	"geodesic",
@@ -67,7 +71,11 @@ export const destinationRequestSchema: z.ZodType<DestinationRequest> = z
 	.strictObject({
 		origin: llhPointSchema,
 		azimuth: azimuthSchema,
-		distance: z.number().min(0).openapi({ description: "Meters, at least 0." }),
+		distance: z
+			.number()
+			.min(0)
+			.max(COORDINATE_LIMIT)
+			.openapi({ description: "Meters, in [0, 1e9]." }),
 	})
 	.openapi("DestinationRequest");
 

@@ -6,6 +6,8 @@ export interface HttpConfig {
 	host: string;
 	port: number;
 	shutdown_grace_ms: number;
+	max_body_bytes: number;
+	idle_timeout_ms: number;
 }
 
 export interface DatabaseConfig {
@@ -34,12 +36,23 @@ export const USAGE: string = "Usage: location-service --config <path-to-toml>";
 
 const port: z.ZodType<number> = z.number().int().min(0).max(65535);
 const durationMs: z.ZodType<number> = z.number().int().positive();
+/** Bun takes whole seconds from 1 to 255. */
+const idleTimeoutMs: z.ZodType<number> = z
+	.number()
+	.int()
+	.min(1000)
+	.max(255000)
+	.refine((value: number): boolean => value % 1000 === 0, {
+		error: "must be a whole number of seconds, in milliseconds",
+	});
 
 const configSchema: z.ZodType<ServiceConfig> = z.strictObject({
 	http: z.strictObject({
 		host: z.string().min(1),
 		port,
 		shutdown_grace_ms: durationMs,
+		max_body_bytes: z.number().int().positive(),
+		idle_timeout_ms: idleTimeoutMs,
 	}),
 	database: z.strictObject({
 		host: z.string().min(1),

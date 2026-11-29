@@ -49,7 +49,7 @@ A distance result SHALL carry `initialAzimuth` and `finalAzimuth` in [0, 360) fo
 
 ### Requirement: Destination
 
-`POST /api/v1/geodesy/destination` SHALL answer 200 with the `point` reached by following the geodesic from `origin` along `azimuth`, in [0, 360), for `distance` meters, at least 0, keeping the origin's height, together with the `finalAzimuth` there in [0, 360).
+`POST /api/v1/geodesy/destination` SHALL answer 200 with the `point` reached by following the geodesic from `origin` along `azimuth`, in [0, 360), for `distance` meters, in [0, 1e9], keeping the origin's height, together with the `finalAzimuth` there in [0, 360).
 
 #### Scenario: Reference destination
 
@@ -66,10 +66,10 @@ A distance result SHALL carry `initialAzimuth` and `finalAzimuth` in [0, 360) fo
 - **WHEN** the origin has height 120 m
 - **THEN** the destination has height 120 m
 
-#### Scenario: Azimuth out of range
+#### Scenario: Out of range
 
-- **WHEN** `azimuth` is 360
-- **THEN** the response is 400 with an error at `#/azimuth`
+- **WHEN** `azimuth` is 360, or `distance` is 1.5e9
+- **THEN** the response is 400 with an error at `#/azimuth`, or at `#/distance`
 
 ### Requirement: Polygon area
 

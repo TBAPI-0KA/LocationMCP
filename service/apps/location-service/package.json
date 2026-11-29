@@ -9,11 +9,16 @@
 	"dependencies": {
 		"@hono/zod-openapi": "catalog:",
 		"@location-mcp/contracts": "workspace:*",
+		"@location-mcp/geodesy": "workspace:*",
+		"@scalar/hono-api-reference": "catalog:",
 		"awilix": "catalog:",
 		"hono": "catalog:",
 		"pg": "catalog:",
 		"pino": "catalog:",
 		"typeorm": "catalog:",
 		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@scalar/openapi-parser": "catalog:"
 	}
 }

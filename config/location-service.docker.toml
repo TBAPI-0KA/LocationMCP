@@ -3,6 +3,8 @@
 host = "0.0.0.0"
 port = 43260
 shutdown_grace_ms = 5000
+max_body_bytes = 1048576
+idle_timeout_ms = 30000
 
 [database]
 host = "postgres"

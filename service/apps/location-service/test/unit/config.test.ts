@@ -76,6 +76,48 @@ describe("configuration validation", () => {
 	});
 });
 
+describe("http limits", () => {
+	function withHttp(overrides: object): unknown {
+		return { ...BASE_CONFIG, http: { ...BASE_CONFIG.http, ...overrides } };
+	}
+
+	test("accepts whole seconds from 1 to 255 as the idle timeout", () => {
+		for (const value of [1000, 30000, 255000]) {
+			expect(
+				validateConfig(withHttp({ idle_timeout_ms: value })).http
+					.idle_timeout_ms,
+			).toBe(value);
+		}
+	});
+
+	test("rejects an idle timeout that is not a multiple of 1000 or out of range", () => {
+		for (const value of [1500, 300000, 256000, 0, 500, -1000, 30000.5]) {
+			expect(
+				messageOf(() => validateConfig(withHttp({ idle_timeout_ms: value }))),
+			).toContain("http.idle_timeout_ms");
+		}
+	});
+
+	test("rejects a body limit that is not a positive integer", () => {
+		for (const value of [0, -1, 1.5, "1048576"]) {
+			expect(
+				messageOf(() => validateConfig(withHttp({ max_body_bytes: value }))),
+			).toContain("http.max_body_bytes");
+		}
+	});
+
+	test("requires both keys", () => {
+		const http: Record<string, unknown> = { ...BASE_CONFIG.http };
+		Reflect.deleteProperty(http, "max_body_bytes");
+		Reflect.deleteProperty(http, "idle_timeout_ms");
+		const message: string = messageOf(() =>
+			validateConfig({ ...BASE_CONFIG, http }),
+		);
+		expect(message).toContain("http.max_body_bytes");
+		expect(message).toContain("http.idle_timeout_ms");
+	});
+});
+
 describe("--config argument", () => {
 	test("returns the path", () => {
 		expect(parseConfigPath(["--config", "a.toml"])).toBe("a.toml");

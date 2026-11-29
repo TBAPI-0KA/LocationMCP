@@ -69,6 +69,27 @@ scripts/down.sh --purge
 
 `down.sh` removes the containers and the network and keeps the database volume. `--purge` also removes the volume, so the next `up.sh` starts with an empty database.
 
+## The API reference
+
+`http://127.0.0.1:43260/docs` is the Scalar API reference for the service, rendered from the OpenAPI document that `GET /api/v1/openapi.json` serves; open it in a browser to browse the endpoints and try them. The page loads its browser bundle from jsDelivr, pinned to one version, so only this page needs internet access; telemetry and the request proxy are off, and "try it" requests go from the browser straight to the service.
+
+## The REST API
+
+The service answers under `http://127.0.0.1:43260/api/v1`. Errors are RFC 9457 problem details (`application/problem+json`); a request that fails validation gets a 400 listing every invalid field, each with a JSON Pointer into the body (`pointer`) or the name of a query or path parameter (`parameter`).
+
+- `POST /api/v1/conversions`: one point between `llh`, `ecef` and `enu`; `origin` is required when either frame is `enu`.
+- `POST /api/v1/geodesy/distance`: `geodesic` (default), `haversine` or `chord`, with azimuths where defined.
+- `POST /api/v1/geodesy/destination` and `POST /api/v1/geodesy/area`.
+- `GET /api/v1/openapi.json`: the OpenAPI 3.1 document, generated from the request and response schemas.
+
+```bash
+curl -X POST http://127.0.0.1:43260/api/v1/conversions -H 'Content-Type: application/json' \
+  -d '{"from":"llh","to":"ecef","point":{"latitude":48.8584,"longitude":2.2945}}'
+curl -X POST http://127.0.0.1:43260/api/v1/geodesy/distance -H 'Content-Type: application/json' \
+  -d '{"from":{"latitude":48.8584,"longitude":2.2945},"to":{"latitude":51.5007,"longitude":-0.1246}}'
+curl http://127.0.0.1:43260/api/v1/openapi.json
+```
+
 ## The MCP server for stdio hosts
 
 A stdio host launches the server as a child process, so it needs a binary or an image on the host.
@@ -144,6 +165,11 @@ Configuration lives in `config/<app>.<environment>.toml`:
 | `test`      | Service integration tests, against the `location_test` database.             | `location-service.test.toml`                               |
 
 Each app takes its file with `--config <path>`. The option is required and has no default; a missing or invalid file stops the app at startup with a message. There are no environment variables, and the service ignores `.env` files (`service/bunfig.toml`). The one exception is the official PostgreSQL image, which can be configured only through environment variables; they are set inline in `compose.yaml`, with credentials valid for this local stack only.
+
+The service's `[http]` section also sets two limits:
+
+- `max_body_bytes`: the largest request body; a larger one is answered with 413 problem details, whether it declares its length or arrives in chunks. Bun's own limit is lifted so that this one answers.
+- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting.
 
 The MCP server's `[http]` section also sets two limits:
 

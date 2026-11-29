@@ -8,7 +8,7 @@
 
 ## 3. Commit "Add measurement endpoints" — archives `add-measurement-endpoints`
 
-- [ ] 3.1 Implement `add-measurement-endpoints` and archive it
+- [x] 3.1 Implement `add-measurement-endpoints` and archive it
 
 ## 4. Commit "Add saved places" — archives `add-places`
 

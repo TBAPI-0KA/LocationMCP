@@ -10,6 +10,8 @@
 		"catalog": {
 			"@biomejs/biome": "2.6.9",
 			"@hono/zod-openapi": "1.6.3",
+			"@scalar/hono-api-reference": "0.12.27",
+			"@scalar/openapi-parser": "0.29.30",
 			"@types/bun": "1.4.5",
 			"awilix": "14.0.1",
 			"eslint": "10.16.0",
