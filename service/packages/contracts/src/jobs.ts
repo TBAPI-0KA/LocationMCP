@@ -66,6 +66,8 @@ export const jobResultSchema: z.ZodType<JobResult> = z
 	.object({ points: z.array(convertedPointSchema) })
 	.openapi("JobResult");
 
-export const jobIdParamsSchema: z.ZodType<JobIdParams> = z.object({
-	id: idSchema.openapi({ param: { name: "id", in: "path" } }),
-});
+// A route parameter schema keeps its Zod object type, as in places.ts.
+export const jobIdParamsSchema: z.ZodObject<{ id: z.ZodType<string> }> =
+	z.object({
+		id: idSchema.openapi({ param: { name: "id", in: "path" } }),
+	}) satisfies z.ZodType<JobIdParams>;

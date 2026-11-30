@@ -28,6 +28,7 @@ try {
 	container.cradle.logger.fatal({ err: error }, "Database migration failed");
 	process.exit(1);
 }
+await container.cradle.jobRunner.recover();
 const service: IRunningService = startService(container);
 container.cradle.logger.info(
 	{ host: config.http.host, port: service.port, version: version.commit },

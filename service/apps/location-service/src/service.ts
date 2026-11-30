@@ -5,7 +5,10 @@ import type { Cradle } from "./container.ts";
 
 export interface IRunningService {
 	readonly port: number;
-	/** Stops accepting connections, lets in-flight requests finish within the grace period, then releases resources. */
+	/**
+	 * Stops accepting connections, lets in-flight requests finish within the grace period, stops
+	 * the running jobs, then releases resources.
+	 */
 	shutdown(): Promise<void>;
 }
 
@@ -50,6 +53,8 @@ class RunningService implements IRunningService {
 		});
 		await Promise.race([drained, grace]);
 		await this.server.stop(true);
+		// Aborting ends the delays at once; the jobs settle before the data source closes.
+		await this.container.cradle.jobRunner.stop();
 		await this.container.dispose();
 	}
 }

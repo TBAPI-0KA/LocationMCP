@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test";
+import type { Job } from "@location-mcp/contracts";
+import type { AwilixContainer } from "awilix";
 import type { Context } from "hono";
 import type { DataSource } from "typeorm";
 import type { App } from "../../src/app.ts";
 import { createApp } from "../../src/app.ts";
 import type { ServiceConfig } from "../../src/config.ts";
+import type { Cradle } from "../../src/container.ts";
 import { migrateDatabase } from "../../src/database.ts";
 import type { IRunningService } from "../../src/service.ts";
 import { startService } from "../../src/service.ts";
 import type { TestContainer } from "../support.ts";
 import { createTestContainer, loadTestConfig, waitFor } from "../support.ts";
+import { migratedContainer } from "./support.ts";
 
 interface SlowService {
 	service: IRunningService;
@@ -128,3 +132,69 @@ test("a request that outlives the grace period does not hold shutdown past it", 
 	expect(dataSource.isInitialized).toBe(false);
 	await inFlight;
 });
+
+test("shutdown during a job ends it within the grace period, and the next startup fails it as interrupted", async () => {
+	const config: ServiceConfig = await loadTestConfig();
+	const graceMs: number = config.http.shutdown_grace_ms;
+	const { container }: TestContainer = createTestContainer({
+		config: {
+			...config,
+			http: { ...config.http, port: 0 },
+			// Only the abort can end a delay this long.
+			jobs: { ...config.jobs, point_delay_ms: 60_000 },
+		},
+	});
+	const dataSource: DataSource = container.cradle.dataSource;
+	await migrateDatabase(dataSource);
+	await container.cradle.jobRunner.recover();
+	const service: IRunningService = startService(container);
+	const base: string = `http://127.0.0.1:${String(service.port)}`;
+
+	const submitted: Response = await fetch(`${base}/api/v1/conversions/batch`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			from: "llh",
+			to: "ecef",
+			points: [{ latitude: 1, longitude: 2 }],
+		}),
+	});
+	expect(submitted.status).toBe(202);
+	const { id }: Job = (await submitted.json()) as Job;
+	await waitFor(
+		async (): Promise<boolean> =>
+			((await (await fetch(`${base}/api/v1/jobs/${id}`)).json()) as Job)
+				.status === "running",
+	);
+
+	let timer: Timer | undefined;
+	const deadline: Promise<"deadline"> = new Promise<"deadline">(
+		(resolve: (value: "deadline") => void): void => {
+			timer = setTimeout((): void => {
+				resolve("deadline");
+			}, graceMs);
+		},
+	);
+	try {
+		const outcome: "stopped" | "deadline" = await Promise.race([
+			service.shutdown().then((): "stopped" => "stopped"),
+			deadline,
+		]);
+		expect(outcome).toBe("stopped");
+	} finally {
+		clearTimeout(timer);
+	}
+	expect(dataSource.isInitialized).toBe(false);
+
+	const restarted: AwilixContainer<Cradle> = await migratedContainer();
+	try {
+		await restarted.cradle.jobRunner.recover();
+		expect(await restarted.cradle.jobRepository.findById(id)).toMatchObject({
+			status: "failed",
+			error: "interrupted",
+		});
+	} finally {
+		await restarted.cradle.jobRunner.stop();
+		await restarted.dispose();
+	}
+}, 15_000);

@@ -9,6 +9,7 @@ import { buildContainer } from "../src/container.ts";
 import type { IDatabaseProbe } from "../src/database.ts";
 import { createLogger } from "../src/logger.ts";
 import type { IConversionService } from "../src/services/conversion-service.ts";
+import type { IJobService } from "../src/services/job-service.ts";
 import type { IMeasurementService } from "../src/services/measurement-service.ts";
 import type { IPlaceService } from "../src/services/place-service.ts";
 import type { VersionInfo } from "../src/version.ts";
@@ -35,6 +36,12 @@ export const BASE_CONFIG: ServiceConfig = {
 		readiness_timeout_ms: 1000,
 	},
 	log: { level: "info" },
+	jobs: {
+		max_points: 100,
+		concurrency: 2,
+		point_delay_ms: 0,
+		progress_interval_ms: 100,
+	},
 };
 
 export function loadTestConfig(): Promise<ServiceConfig> {
@@ -48,6 +55,7 @@ export interface TestContainerOptions {
 	conversionService?: IConversionService;
 	measurementService?: IMeasurementService;
 	placeService?: IPlaceService;
+	jobService?: IJobService;
 }
 
 export interface TestContainer {
@@ -89,6 +97,9 @@ export function createTestContainer(
 	}
 	if (options.placeService !== undefined) {
 		container.register({ placeService: asValue(options.placeService) });
+	}
+	if (options.jobService !== undefined) {
+		container.register({ jobService: asValue(options.jobService) });
 	}
 	return { container, logs };
 }

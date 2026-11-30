@@ -24,10 +24,18 @@ export interface LogConfig {
 	level: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
 }
 
+export interface JobsConfig {
+	max_points: number;
+	concurrency: number;
+	point_delay_ms: number;
+	progress_interval_ms: number;
+}
+
 export interface ServiceConfig {
 	http: HttpConfig;
 	database: DatabaseConfig;
 	log: LogConfig;
+	jobs: JobsConfig;
 }
 
 export class ConfigError extends Error {}
@@ -73,6 +81,12 @@ const configSchema: z.ZodType<ServiceConfig> = z.strictObject({
 			"trace",
 			"silent",
 		]),
+	}),
+	jobs: z.strictObject({
+		max_points: z.number().int().positive(),
+		concurrency: z.number().int().positive(),
+		point_delay_ms: z.number().int().min(0),
+		progress_interval_ms: durationMs,
 	}),
 });
 

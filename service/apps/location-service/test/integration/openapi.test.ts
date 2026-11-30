@@ -4,7 +4,7 @@ import type { App } from "../../src/app.ts";
 import { createApp } from "../../src/app.ts";
 import { DOCS_PATH, OPENAPI_PATH } from "../../src/routes/docs.ts";
 import type { TestContainer } from "../support.ts";
-import { createTestContainer } from "../support.ts";
+import { BASE_CONFIG, createTestContainer } from "../support.ts";
 
 interface Operation {
 	responses?: Record<
@@ -110,6 +110,10 @@ describe("OpenAPI document", () => {
 			"GET /api/v1/places/{id}",
 			"PATCH /api/v1/places/{id}",
 			"DELETE /api/v1/places/{id}",
+			"POST /api/v1/conversions/batch",
+			"GET /api/v1/jobs/{id}",
+			"GET /api/v1/jobs/{id}/result",
+			"DELETE /api/v1/jobs/{id}",
 		]) {
 			expect(documented).toContain(route);
 		}
@@ -141,6 +145,55 @@ describe("OpenAPI document", () => {
 		expect(
 			document.paths["/api/v1/places"]?.["post"]?.responses?.["201"]?.headers,
 		).toHaveProperty("Location");
+	});
+
+	test("describes the conflicts of the job routes with their problems and the job status", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		for (const [path, method, type] of [
+			["/api/v1/jobs/{id}/result", "get", "job-not-completed"],
+			["/api/v1/jobs/{id}", "delete", "job-finished"],
+		] as const) {
+			const content: { schema?: unknown } | undefined =
+				document.paths[path]?.[method]?.responses?.["409"]?.content?.[
+					"application/problem+json"
+				];
+			expect(content).toBeDefined();
+			const properties: Record<string, unknown> = resolve(
+				document,
+				content?.schema,
+			)["properties"] as Record<string, unknown>;
+			expect(properties["type"]).toMatchObject({
+				enum: [`/api/v1/problems/${type}`],
+			});
+			expect(properties).toHaveProperty("jobStatus");
+		}
+	});
+
+	test("documents the Location of a queued job", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		expect(
+			document.paths["/api/v1/conversions/batch"]?.["post"]?.responses?.["202"]
+				?.headers,
+		).toHaveProperty("Location");
+	});
+
+	test("states the configured maximum of points in the batch request", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		for (const name of [
+			"LlhBatchConversionRequest",
+			"EcefBatchConversionRequest",
+			"EnuBatchConversionRequest",
+		]) {
+			const properties: Record<string, Record<string, unknown>> = document
+				.components.schemas[name]?.["properties"] as Record<
+				string,
+				Record<string, unknown>
+			>;
+			expect(properties["points"]).toMatchObject({
+				minItems: 1,
+				maxItems: BASE_CONFIG.jobs.max_points,
+			});
+		}
 	});
 
 	test("describes the 400 of the conversion endpoint with the validation problem", async () => {

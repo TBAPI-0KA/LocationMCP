@@ -82,6 +82,10 @@ The service answers under `http://127.0.0.1:43260/api/v1`. Errors are RFC 9457 p
 - `POST /api/v1/geodesy/destination` and `POST /api/v1/geodesy/area`.
 - `GET /api/v1/places` (pages of up to `limit` places; pass the returned `nextCursor` as `cursor` for the next page) and `POST /api/v1/places`; `GET`, `PATCH` and `DELETE /api/v1/places/{id}`. Names are unique regardless of case.
 - `GET /api/v1/places/nearby?latitude=…&longitude=…&radius=…`: places within `radius` meters, nearest first, each with its geodesic distance.
+- `POST /api/v1/conversions/batch`: up to `[jobs] max_points` points of one frame as a job. It answers 202 with the job and `Location: /api/v1/jobs/{id}`; the request is validated like a single conversion, each invalid field with its pointer (`#/points/3/latitude`).
+- `GET /api/v1/jobs/{id}`: the job's `status` (`queued`, `running`, `completed`, `failed` or `cancelled`) and its progress, `processed` of `total` points; a failed job carries an `error`.
+- `GET /api/v1/jobs/{id}/result`: the converted points in input order, only once the job is completed; before that it answers 409 `job-not-completed` with the job's `jobStatus`.
+- `DELETE /api/v1/jobs/{id}`: cancels a queued or running job and answers it; repeating the request answers 200 again. A completed or failed job answers 409 `job-finished` with its `jobStatus`.
 - `GET /api/v1/openapi.json`: the OpenAPI 3.1 document, generated from the request and response schemas.
 
 ```bash
@@ -89,6 +93,10 @@ curl -X POST http://127.0.0.1:43260/api/v1/conversions -H 'Content-Type: applica
   -d '{"from":"llh","to":"ecef","point":{"latitude":48.8584,"longitude":2.2945}}'
 curl -X POST http://127.0.0.1:43260/api/v1/geodesy/distance -H 'Content-Type: application/json' \
   -d '{"from":{"latitude":48.8584,"longitude":2.2945},"to":{"latitude":51.5007,"longitude":-0.1246}}'
+curl -i -X POST http://127.0.0.1:43260/api/v1/conversions/batch -H 'Content-Type: application/json' \
+  -d '{"from":"llh","to":"ecef","points":[{"latitude":48.8584,"longitude":2.2945},{"latitude":51.5007,"longitude":-0.1246}]}'
+curl http://127.0.0.1:43260/api/v1/jobs/<id>
+curl http://127.0.0.1:43260/api/v1/jobs/<id>/result
 curl http://127.0.0.1:43260/api/v1/openapi.json
 ```
 
@@ -174,6 +182,15 @@ The service's `[http]` section also sets two limits:
 
 - `max_body_bytes`: the largest request body; a larger one is answered with 413 problem details, whether it declares its length or arrives in chunks. Bun's own limit is lifted so that this one answers.
 - `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting.
+
+The service's `[jobs]` section sets how batch conversions run:
+
+- `max_points`: the most points one batch may carry; 10000 locally and in Docker, so that a full LLH batch stays under the 1 MiB body limit.
+- `concurrency`: how many jobs run at once, 2; the others wait as `queued`.
+- `point_delay_ms`: an artificial delay before each point, 20, so that the progress of a job can be watched; a 500-point batch takes about ten seconds. 0 turns it off.
+- `progress_interval_ms`: how often, at least, the progress of a running job is stored, 500.
+
+Jobs that were running when the service stopped become `failed` with the error `interrupted` at the next startup; queued ones resume.
 
 The MCP server's `[http]` section also sets two limits:
 

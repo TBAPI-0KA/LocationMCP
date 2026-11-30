@@ -16,7 +16,7 @@
 
 ## 5. Commit "Add batch conversion jobs" — archives `add-batch-jobs`
 
-- [ ] 5.1 Implement `add-batch-jobs` and archive it
+- [x] 5.1 Implement `add-batch-jobs` and archive it
 
 ## 6. Commit "Add event stream" — archives `add-event-stream` and this change
 

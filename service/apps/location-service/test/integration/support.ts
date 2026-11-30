@@ -1,14 +1,23 @@
 import type { AwilixContainer } from "awilix";
 import type { DataSource } from "typeorm";
+import type { ServiceConfig } from "../../src/config.ts";
 import type { Cradle } from "../../src/container.ts";
 import { migrateDatabase } from "../../src/database.ts";
-import type { TestContainer } from "../support.ts";
+import type { TestContainer, TestContainerOptions } from "../support.ts";
 import { createTestContainer, loadTestConfig } from "../support.ts";
 
-/** A container on location_test, connected, with every migration applied. */
-export async function migratedContainer(): Promise<AwilixContainer<Cradle>> {
+/**
+ * A container on location_test, connected, with every migration applied; with the changes to
+ * the jobs section of the test configuration and the parts replaced.
+ */
+export async function migratedContainer(
+	jobs: Partial<ServiceConfig["jobs"]> = {},
+	options: Omit<TestContainerOptions, "config"> = {},
+): Promise<AwilixContainer<Cradle>> {
+	const config: ServiceConfig = await loadTestConfig();
 	const { container }: TestContainer = createTestContainer({
-		config: await loadTestConfig(),
+		...options,
+		config: { ...config, jobs: { ...config.jobs, ...jobs } },
 	});
 	await migrateDatabase(container.cradle.dataSource);
 	return container;

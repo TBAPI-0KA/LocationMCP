@@ -149,6 +149,7 @@ describe("migrations at startup", () => {
 			expect(await tableExists(dataSource, "places")).toBe(true);
 			expect(await appliedMigrations(dataSource)).toEqual([
 				"CreatePlaces1795996800000",
+				"CreateJobs1796000400000",
 			]);
 		},
 		STARTUP_TIMEOUT_MS,

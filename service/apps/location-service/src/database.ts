@@ -1,8 +1,10 @@
 import { DataSource } from "typeorm";
 import type { DatabaseConfig } from "./config.ts";
 import type { Cradle } from "./container.ts";
+import { jobEntity } from "./entities/job.ts";
 import { placeEntity } from "./entities/place.ts";
 import { CreatePlaces1795996800000 } from "./migrations/1795996800000-create-places.ts";
+import { CreateJobs1796000400000 } from "./migrations/1796000400000-create-jobs.ts";
 
 /** Entities and migrations are listed here: the service ships as one bundle, where globs find nothing. */
 export function createDataSource(config: DatabaseConfig): DataSource {
@@ -15,8 +17,8 @@ export function createDataSource(config: DatabaseConfig): DataSource {
 		password: config.password,
 		connectTimeoutMS: config.connect_timeout_ms,
 		synchronize: false,
-		entities: [placeEntity],
-		migrations: [CreatePlaces1795996800000],
+		entities: [placeEntity, jobEntity],
+		migrations: [CreatePlaces1795996800000, CreateJobs1796000400000],
 		migrationsTransactionMode: "each",
 	});
 }

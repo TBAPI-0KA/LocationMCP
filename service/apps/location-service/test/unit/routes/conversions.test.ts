@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type {
+	BatchConversionRequest,
 	ConversionRequest,
 	ConvertedPoint,
+	Job,
+	JobResult,
 	LlhPoint,
 } from "@location-mcp/contracts";
 import type { App } from "../../../src/app.ts";
 import { createApp } from "../../../src/app.ts";
 import type { IConversionService } from "../../../src/services/conversion-service.ts";
+import type { IJobService } from "../../../src/services/job-service.ts";
 import type { TestContainer } from "../../support.ts";
-import { createTestContainer } from "../../support.ts";
+import { BASE_CONFIG, createTestContainer } from "../../support.ts";
 import { pointersOf, postJson, problemOf } from "./support.ts";
 
 const PATH: string = "/api/v1/conversions";
@@ -202,5 +206,112 @@ describe("POST /api/v1/conversions with the real service", () => {
 		for (const member of ["east", "north", "up"]) {
 			expect(Math.abs(point[member] ?? Number.NaN)).toBeLessThan(1e-6);
 		}
+	});
+});
+
+describe("POST /api/v1/conversions/batch", () => {
+	const BATCH_PATH: string = `${PATH}/batch`;
+	const JOB: Job = {
+		id: "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90",
+		status: "queued",
+		from: "llh",
+		to: "ecef",
+		total: 2,
+		processed: 0,
+		createdAt: "2026-03-14T09:26:53.589Z",
+		updatedAt: "2026-03-14T09:26:53.589Z",
+	};
+
+	interface MockedJobApp {
+		app: App;
+		requests: BatchConversionRequest[];
+	}
+
+	/** An app whose job service records the submitted requests and answers JOB. */
+	function mockedJobApp(): MockedJobApp {
+		const requests: BatchConversionRequest[] = [];
+		const jobService: IJobService = {
+			submit: (request: BatchConversionRequest): Promise<Job> => {
+				requests.push(request);
+				return Promise.resolve(JOB);
+			},
+			get: (): Promise<Job> => Promise.reject(new Error("unexpected call")),
+			result: (): Promise<JobResult> =>
+				Promise.reject(new Error("unexpected call")),
+			cancel: (): Promise<Job> => Promise.reject(new Error("unexpected call")),
+		};
+		const { container }: TestContainer = createTestContainer({ jobService });
+		return { app: createApp(container.cradle), requests };
+	}
+
+	test("answers 202 with the job and its Location, given the parsed request", async () => {
+		const { app, requests }: MockedJobApp = mockedJobApp();
+		const response: Response = await postJson(app, BATCH_PATH, {
+			from: "llh",
+			to: "ecef",
+			points: [
+				{ latitude: 10, longitude: 20 },
+				{ latitude: 11, longitude: 21, height: 5 },
+			],
+		});
+		expect(response.status).toBe(202);
+		expect(response.headers.get("location")).toBe(`/api/v1/jobs/${JOB.id}`);
+		expect(await response.json()).toEqual(JOB);
+		expect(requests).toEqual([
+			{
+				from: "llh",
+				to: "ecef",
+				points: [
+					{ latitude: 10, longitude: 20, height: 0 },
+					{ latitude: 11, longitude: 21, height: 5 },
+				],
+			},
+		]);
+	});
+
+	test("rejects more points than the configured maximum without submitting", async () => {
+		const { app, requests }: MockedJobApp = mockedJobApp();
+		const response: Response = await postJson(app, BATCH_PATH, {
+			from: "llh",
+			to: "ecef",
+			points: Array.from(
+				{ length: BASE_CONFIG.jobs.max_points + 1 },
+				(): LlhPoint => ({ latitude: 1, longitude: 2, height: 0 }),
+			),
+		});
+		expect(await pointersOf(response)).toEqual(["#/points"]);
+		expect(requests).toEqual([]);
+	});
+
+	test("rejects an empty batch", async () => {
+		const response: Response = await postJson(mockedJobApp().app, BATCH_PATH, {
+			from: "llh",
+			to: "ecef",
+			points: [],
+		});
+		expect(await pointersOf(response)).toEqual(["#/points"]);
+	});
+
+	test("rejects an invalid point at the pointer of its index", async () => {
+		const response: Response = await postJson(mockedJobApp().app, BATCH_PATH, {
+			from: "llh",
+			to: "ecef",
+			points: [
+				{ latitude: 1, longitude: 2 },
+				{ latitude: 1, longitude: 2 },
+				{ latitude: 1, longitude: 2 },
+				{ latitude: 91, longitude: 2 },
+			],
+		});
+		expect(await pointersOf(response)).toEqual(["#/points/3/latitude"]);
+	});
+
+	test("requires an origin whenever a frame is ENU", async () => {
+		const response: Response = await postJson(mockedJobApp().app, BATCH_PATH, {
+			from: "llh",
+			to: "enu",
+			points: [{ latitude: 1, longitude: 2 }],
+		});
+		expect(await pointersOf(response)).toEqual(["#/origin"]);
 	});
 });

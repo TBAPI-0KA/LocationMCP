@@ -118,6 +118,54 @@ describe("http limits", () => {
 	});
 });
 
+describe("jobs limits", () => {
+	function withJobs(overrides: object): unknown {
+		return { ...BASE_CONFIG, jobs: { ...BASE_CONFIG.jobs, ...overrides } };
+	}
+
+	test("accepts a zero point delay", () => {
+		expect(
+			validateConfig(withJobs({ point_delay_ms: 0 })).jobs.point_delay_ms,
+		).toBe(0);
+	});
+
+	test("rejects counts and an interval that are not positive integers", () => {
+		for (const key of ["max_points", "concurrency", "progress_interval_ms"]) {
+			for (const value of [0, -1, 1.5, "2"]) {
+				expect(
+					messageOf(() => validateConfig(withJobs({ [key]: value }))),
+				).toContain(`jobs.${key}`);
+			}
+		}
+	});
+
+	test("rejects a point delay that is negative or fractional", () => {
+		for (const value of [-1, 0.5, "20"]) {
+			expect(
+				messageOf(() => validateConfig(withJobs({ point_delay_ms: value }))),
+			).toContain("jobs.point_delay_ms");
+		}
+	});
+
+	test("requires the section and every key", () => {
+		expect(
+			messageOf(() =>
+				validateConfig({
+					http: BASE_CONFIG.http,
+					database: BASE_CONFIG.database,
+					log: BASE_CONFIG.log,
+				}),
+			),
+		).toContain("jobs");
+		const message: string = messageOf(() =>
+			validateConfig({ ...BASE_CONFIG, jobs: { max_points: 10 } }),
+		);
+		expect(message).toContain("jobs.concurrency");
+		expect(message).toContain("jobs.point_delay_ms");
+		expect(message).toContain("jobs.progress_interval_ms");
+	});
+});
+
 describe("--config argument", () => {
 	test("returns the path", () => {
 		expect(parseConfigPath(["--config", "a.toml"])).toBe("a.toml");

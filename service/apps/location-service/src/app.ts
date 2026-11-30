@@ -13,6 +13,7 @@ import {
 import { registerConversionRoutes } from "./routes/conversions.ts";
 import { registerDocsRoutes } from "./routes/docs.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
+import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMeasurementRoutes } from "./routes/measurements.ts";
 import { registerPlaceRoutes } from "./routes/places.ts";
 
@@ -28,6 +29,7 @@ export function createApp(
 		| "conversionService"
 		| "measurementService"
 		| "placeService"
+		| "jobService"
 	>,
 ): App {
 	const app: App = new OpenAPIHono<Env>({
@@ -80,6 +82,7 @@ export function createApp(
 	registerConversionRoutes(app, cradle);
 	registerMeasurementRoutes(app, cradle);
 	registerPlaceRoutes(app, cradle);
+	registerJobRoutes(app, cradle);
 	registerDocsRoutes(app, cradle);
 	return app;
 }
