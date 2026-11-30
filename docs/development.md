@@ -11,14 +11,14 @@ To run the stack:
 
 To develop and test, additionally:
 
-- Bun 1.x, for the service in `service/`.
+- Bun 1.x, for the service in `service/`, which the MCP integration tests also run.
 - Rust stable through [rustup](https://rustup.rs). `mcp/rust-toolchain.toml` pins the stable channel with rustfmt and Clippy, so rustup installs them on first use.
-- curl, used by the end-to-end tests.
+- curl, used by the MCP integration tests and the end-to-end tests.
 
 ## Repository layout
 
 - `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`).
-- `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate and the `location-mcp-server` library crate.
+- `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate, the `location-mcp-server` library crate and the `location-client` crate, the client of the location service.
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
 - `openspec/`: the project spec, capability specs, changes in flight and the roadmap.
@@ -178,18 +178,18 @@ Each app uses its `local` config: `config/location-service.local.toml` (database
 
 Configuration lives in `config/<app>.<environment>.toml`:
 
-| Environment | Used for                                                                     | Files                                                      |
-| ----------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `local`     | An app run on the host: from source, or the native MCP binary.               | `location-service.local.toml`, `location-mcp.local.toml`   |
-| `docker`    | Inside the Compose stack; baked into the images as the entry point's config. | `location-service.docker.toml`, `location-mcp.docker.toml` |
-| `test`      | Service integration tests, against the `location_test` database.             | `location-service.test.toml`                               |
+| Environment | Used for                                                                     | Files                                                          |
+| ----------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `local`     | An app run on the host: from source, or the native MCP binary.               | `location-service.local.toml`, `location-mcp.local.toml`       |
+| `docker`    | Inside the Compose stack; baked into the images as the entry point's config. | `location-service.docker.toml`, `location-mcp.docker.toml`     |
+| `test`      | Integration tests, against the `location_test` database.                     | `location-service.test.toml`, `location-service.mcp-test.toml` |
 
 Each app takes its file with `--config <path>`. The option is required and has no default; a missing or invalid file stops the app at startup with a message. There are no environment variables, and the service ignores `.env` files (`service/bunfig.toml`). The one exception is the official PostgreSQL image, which can be configured only through environment variables; they are set inline in `compose.yaml`, with credentials valid for this local stack only.
 
 The service's `[http]` section also sets two limits:
 
 - `max_body_bytes`: the largest request body; a larger one is answered with 413 problem details, whether it declares its length or arrives in chunks. Bun's own limit is lifted so that this one answers.
-- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting. The event stream turns it off for its own connection, because Bun does not count the stream's writes as activity, and back on once the stream ends.
+- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 89000. Bun takes whole seconds, and the event stream's heartbeat, which comes at half this value, has to come within the 45-second stall timeout of the MCP server's event feed. Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting. The event stream turns it off for its own connection, because Bun does not count the stream's writes as activity, and back on once the stream ends.
 
 The service's `[jobs]` section sets how batch conversions run:
 
@@ -221,10 +221,12 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: both protocol eras in-process, HTTP transport, CLI, stdio | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: both protocol eras in-process, HTTP transport, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
+
+The MCP integration group needs Bun and the test database too. Before the Cargo integration tests, it starts a location service instance natively from the Bun workspace on 127.0.0.1:43263, with `config/location-service.mcp-test.toml` (the `location_test` database, batches slowed to 2 ms a point so that progress events show), and waits up to 30 seconds for `/health/ready`. It stops the instance when the group ends, whatever the outcome. When port 43263 is taken, or the instance exits or is not ready in time, the group fails without running the Cargo tests, with the instance's output. The tests never assume an empty database: the places they create carry unique names.
 
 The end-to-end group takes the stack down, then:
 

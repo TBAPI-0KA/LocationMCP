@@ -1,6 +1,6 @@
 ## 1. Commit "Add location service client" — archives `add-service-client`
 
-- [ ] 1.1 Implement `add-service-client` and archive it
+- [x] 1.1 Implement `add-service-client` and archive it
 
 ## 2. Commit "Add MCP tools" — archives `add-mcp-tools`
 

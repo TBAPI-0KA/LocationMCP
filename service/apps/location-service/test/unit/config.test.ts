@@ -81,8 +81,8 @@ describe("http limits", () => {
 		return { ...BASE_CONFIG, http: { ...BASE_CONFIG.http, ...overrides } };
 	}
 
-	test("accepts whole seconds from 1 to 255 as the idle timeout", () => {
-		for (const value of [1000, 30000, 255000]) {
+	test("accepts whole seconds from 1 to 89 as the idle timeout", () => {
+		for (const value of [1000, 30000, 89000]) {
 			expect(
 				validateConfig(withHttp({ idle_timeout_ms: value })).http
 					.idle_timeout_ms,
@@ -95,6 +95,16 @@ describe("http limits", () => {
 			expect(
 				messageOf(() => validateConfig(withHttp({ idle_timeout_ms: value }))),
 			).toContain("http.idle_timeout_ms");
+		}
+	});
+
+	test("names the heartbeat for an idle timeout of 90 seconds or more", () => {
+		for (const value of [90000, 120000, 255000]) {
+			const message: string = messageOf(() =>
+				validateConfig(withHttp({ idle_timeout_ms: value })),
+			);
+			expect(message).toContain("http.idle_timeout_ms: must be below 90000");
+			expect(message).toContain("heartbeat");
 		}
 	});
 
