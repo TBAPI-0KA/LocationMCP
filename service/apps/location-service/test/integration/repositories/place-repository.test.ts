@@ -198,12 +198,36 @@ describe("update", () => {
 });
 
 describe("delete", () => {
-	test("deletes the place, then finds none to delete", async () => {
-		const louvre: PlaceRecord = place("Louvre");
+	test("deletes the place and answers it as it was, then finds none to delete", async () => {
+		const louvre: PlaceRecord = place("Louvre", {
+			description: "Art",
+			tags: ["museum"],
+		});
 		await repository.insert(louvre);
-		expect(await repository.delete(louvre.id)).toBe(true);
+		expect(await repository.delete(louvre.id)).toEqual(louvre);
 		expect(await repository.findById(louvre.id)).toBeUndefined();
-		expect(await repository.delete(louvre.id)).toBe(false);
+		expect(await repository.delete(louvre.id)).toBeUndefined();
+	});
+
+	test("answers the place as a concurrent change left it, or the change finds none", async () => {
+		for (let round: number = 0; round < 20; round++) {
+			const louvre: PlaceRecord = place(`Louvre ${String(round)}`);
+			await repository.insert(louvre);
+			const [changed, deleted]: [
+				PlaceRecord | undefined,
+				PlaceRecord | undefined,
+			] = await Promise.all([
+				repository.update(
+					louvre.id,
+					(current: PlaceRecord): PlaceRecord => ({
+						...current,
+						tags: ["changed"],
+					}),
+				),
+				repository.delete(louvre.id),
+			]);
+			expect(deleted).toEqual(changed ?? louvre);
+		}
 	});
 });
 

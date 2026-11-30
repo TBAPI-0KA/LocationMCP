@@ -5,11 +5,14 @@ import type {
 } from "@location-mcp/contracts";
 import type { Logger } from "pino";
 import type { Cradle } from "../container.ts";
+import type { JobRecord } from "../entities/job.ts";
 import type {
 	IJobRepository,
 	JobInput,
 } from "../repositories/job-repository.ts";
 import type { IConversionService } from "./conversion-service.ts";
+import type { IEventBus } from "./event-bus.ts";
+import { toJob } from "./job-service.ts";
 
 /** The error of a job that was running when the service stopped. */
 export const INTERRUPTED_ERROR: string = "interrupted";
@@ -17,10 +20,18 @@ export const INTERRUPTED_ERROR: string = "interrupted";
 /** The error of a job that failed unexpectedly; the cause goes to the log only. */
 export const FAILED_ERROR: string = "The job failed.";
 
-/** Runs the stored jobs in the background, at most the configured number at once. */
+/**
+ * Runs the stored jobs in the background, at most the configured number at once, and publishes
+ * their progress, completion and failure once stored.
+ */
 export interface IJobRunner {
-	/** At startup: fails the jobs left running as interrupted and queues the queued ones in id order. */
-	recover(): Promise<void>;
+	/** At startup, before the service listens: fails the jobs left running as interrupted. */
+	failInterrupted(): Promise<void>;
+	/**
+	 * At startup, once the service listens: queues the jobs left queued, in id order. Not before,
+	 * so that a service that fails to listen leaves them queued instead of stranded as running.
+	 */
+	resumeQueued(): Promise<void>;
 	/** Queues a stored job; it starts once a slot is free. */
 	enqueue(id: string): void;
 	/** Interrupts the job if it runs; the caller has stored it cancelled already. */
@@ -44,6 +55,7 @@ interface ActiveJob {
 export class JobRunner implements IJobRunner {
 	private readonly jobRepository: IJobRepository;
 	private readonly conversionService: IConversionService;
+	private readonly eventBus: IEventBus;
 	private readonly logger: Logger;
 	private readonly concurrency: number;
 	private readonly pointDelayMs: number;
@@ -58,22 +70,32 @@ export class JobRunner implements IJobRunner {
 	public constructor({
 		jobRepository,
 		conversionService,
+		eventBus,
 		logger,
 		config: { jobs },
 	}: Pick<
 		Cradle,
-		"jobRepository" | "conversionService" | "logger" | "config"
+		"jobRepository" | "conversionService" | "eventBus" | "logger" | "config"
 	>) {
 		this.jobRepository = jobRepository;
 		this.conversionService = conversionService;
+		this.eventBus = eventBus;
 		this.logger = logger;
 		this.concurrency = jobs.concurrency;
 		this.pointDelayMs = jobs.point_delay_ms;
 		this.progressIntervalMs = jobs.progress_interval_ms;
 	}
 
-	public async recover(): Promise<void> {
-		await this.jobRepository.failRunning(INTERRUPTED_ERROR, new Date());
+	public async failInterrupted(): Promise<void> {
+		for (const job of await this.jobRepository.failRunning(
+			INTERRUPTED_ERROR,
+			new Date(),
+		)) {
+			this.publish("job.failed", job);
+		}
+	}
+
+	public async resumeQueued(): Promise<void> {
 		for (const id of await this.jobRepository.findQueuedIds()) {
 			this.enqueue(id);
 		}
@@ -144,14 +166,22 @@ export class JobRunner implements IJobRunner {
 				signal,
 			);
 			if (result !== undefined) {
-				await this.jobRepository.complete(id, result, new Date());
+				this.publish(
+					"job.completed",
+					await this.jobRepository.complete(id, result, new Date()),
+				);
 			}
 		} catch (error: unknown) {
 			if (signal.aborted) {
 				return;
 			}
 			this.logger.error({ err: error, jobId: id }, "Job failed");
-			await this.jobRepository.fail(id, FAILED_ERROR, new Date());
+			// From running, or from queued when the start itself failed: the job leaves the queue
+			// either way, and must not stay behind as a queued row nothing runs.
+			this.publish(
+				"job.failed",
+				await this.jobRepository.fail(id, FAILED_ERROR, new Date()),
+			);
 		}
 	}
 
@@ -185,14 +215,31 @@ export class JobRunner implements IJobRunner {
 				result.length < points.length &&
 				Date.now() - lastWrite >= this.progressIntervalMs
 			) {
-				if (
-					!(await this.jobRepository.progress(id, result.length, new Date()))
-				) {
+				const job: JobRecord | undefined = await this.jobRepository.progress(
+					id,
+					result.length,
+					new Date(),
+				);
+				if (job === undefined) {
 					return undefined;
 				}
+				// A cancellation stored after the progress may have been published while it was
+				// written: it has aborted the job, so the progress would follow it as stale news.
+				signal.throwIfAborted();
+				this.publish("job.progress", job);
 				lastWrite = Date.now();
 			}
 		}
 		return result;
+	}
+
+	/** Publishes the job a write answered; a write that found the job no longer running answers none. */
+	private publish(
+		type: "job.progress" | "job.completed" | "job.failed",
+		job: JobRecord | undefined,
+	): void {
+		if (job !== undefined) {
+			this.eventBus.publish(type, toJob(job));
+		}
 	}
 }

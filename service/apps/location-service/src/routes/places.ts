@@ -17,12 +17,11 @@ import type { App } from "../app.ts";
 import type { Cradle } from "../container.ts";
 import type { ApiRoute, JsonBody, ResponseConfig } from "./openapi.ts";
 import {
-	INVALID_BODY_RESPONSE,
 	INVALID_PARAMETERS_RESPONSE,
+	JSON_BODY_ERROR_RESPONSES,
 	jsonBody,
 	jsonResponseConfig,
 	problemResponseConfig,
-	TOO_LARGE_RESPONSE,
 	UNEXPECTED_ERROR_RESPONSE,
 } from "./openapi.ts";
 
@@ -94,10 +93,8 @@ const createPlaceRoute: CreateRoute = createRoute({
 			}),
 			content: { "application/json": { schema: placeSchema } },
 		},
-		400: INVALID_BODY_RESPONSE,
 		409: NAME_TAKEN_RESPONSE,
-		413: TOO_LARGE_RESPONSE,
-		500: UNEXPECTED_ERROR_RESPONSE,
+		...JSON_BODY_ERROR_RESPONSES,
 	},
 });
 
@@ -141,11 +138,9 @@ const updatePlaceRoute: UpdateRoute = createRoute({
 	request: { params: placeIdParamsSchema, body: jsonBody(placePatchSchema) },
 	responses: {
 		200: PLACE_RESPONSE,
-		400: INVALID_BODY_RESPONSE,
 		404: NOT_FOUND_RESPONSE,
 		409: NAME_TAKEN_RESPONSE,
-		413: TOO_LARGE_RESPONSE,
-		500: UNEXPECTED_ERROR_RESPONSE,
+		...JSON_BODY_ERROR_RESPONSES,
 	},
 });
 

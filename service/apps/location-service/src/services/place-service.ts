@@ -21,13 +21,20 @@ import { boundingBox, geodesicInverse } from "@location-mcp/geodesy";
 import type { Cradle } from "../container.ts";
 import type { PlaceRecord } from "../entities/place.ts";
 import { ProblemError, toProblem, validationProblem } from "../problem.ts";
-import type { IPlaceRepository } from "../repositories/place-repository.ts";
+import type {
+	IPlaceRepository,
+	Written,
+} from "../repositories/place-repository.ts";
 import { PlaceNameConflictError } from "../repositories/place-repository.ts";
+import type { IEventBus } from "./event-bus.ts";
+
+type PlaceEventType = "place.created" | "place.updated" | "place.deleted";
 
 /**
  * Saved places. Rejects with ProblemError for what the client must see: 404 for an id no place
  * has, 409 `place-name-taken` for a name another place holds regardless of case, 400 for a
- * cursor this service did not issue.
+ * cursor this service did not issue. Publishes every change as it is stored, before its commit,
+ * so that the events of a place come in the order of its changes.
  */
 export interface IPlaceService {
 	/** A page of places in creation order, continuing after the cursor's place. */
@@ -84,9 +91,14 @@ function toPlace(record: PlaceRecord): Place {
 /** Ids, timestamps and paging over the repository; the database's unique index decides name conflicts. */
 export class PlaceService implements IPlaceService {
 	private readonly placeRepository: IPlaceRepository;
+	private readonly eventBus: IEventBus;
 
-	public constructor({ placeRepository }: Pick<Cradle, "placeRepository">) {
+	public constructor({
+		placeRepository,
+		eventBus,
+	}: Pick<Cradle, "placeRepository" | "eventBus">) {
 		this.placeRepository = placeRepository;
+		this.eventBus = eventBus;
 	}
 
 	public async list({ limit, cursor }: PlaceListQuery): Promise<PlaceList> {
@@ -118,7 +130,8 @@ export class PlaceService implements IPlaceService {
 			updatedAt: now,
 		};
 		await this.mapNameConflict(
-			(): Promise<void> => this.placeRepository.insert(record),
+			(): Promise<void> =>
+				this.placeRepository.insert(record, this.publisher("place.created")),
 		);
 		return toPlace(record);
 	}
@@ -138,6 +151,7 @@ export class PlaceService implements IPlaceService {
 				this.placeRepository.update(
 					id,
 					(current: PlaceRecord): PlaceRecord => this.patched(current, patch),
+					this.publisher("place.updated"),
 				),
 		);
 		if (record === undefined) {
@@ -147,7 +161,11 @@ export class PlaceService implements IPlaceService {
 	}
 
 	public async delete(id: string): Promise<void> {
-		if (!(await this.placeRepository.delete(id))) {
+		const deleted: PlaceRecord | undefined = await this.placeRepository.delete(
+			id,
+			this.publisher("place.deleted"),
+		);
+		if (deleted === undefined) {
 			throw new ProblemError(NOT_FOUND);
 		}
 	}
@@ -201,6 +219,16 @@ export class PlaceService implements IPlaceService {
 			updatedAt: new Date(
 				Math.max(Date.now(), current.updatedAt.getTime() + 1),
 			),
+		};
+	}
+
+	/**
+	 * Publishes the place a write stores. The repository runs it before the commit, while an update
+	 * or a deletion still holds the row lock, so a later change of the place publishes later.
+	 */
+	private publisher(type: PlaceEventType): Written {
+		return (record: PlaceRecord): void => {
+			this.eventBus.publish(type, toPlace(record));
 		};
 	}
 

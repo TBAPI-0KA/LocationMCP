@@ -25,7 +25,7 @@ The OpenAPI document SHALL describe each error response of an endpoint as `appli
 #### Scenario: Validation response
 
 - **WHEN** the document is read
-- **THEN** the 400 response of `POST /api/v1/conversions` has a schema whose `type` is the constant `/api/v1/problems/validation-error` and which has an `errors` member
+- **THEN** the 400 response of `POST /api/v1/conversions` offers two schemas: one whose `type` is the constant `/api/v1/problems/validation-error` and which has an `errors` member, and the plain problem details of a body that is not JSON
 
 ### Requirement: API reference
 

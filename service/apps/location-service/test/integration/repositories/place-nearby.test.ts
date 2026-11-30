@@ -18,6 +18,7 @@ import type { NearestQuery } from "../../../src/repositories/place-repository.ts
 import { PlaceRepository } from "../../../src/repositories/place-repository.ts";
 import type { IPlaceService } from "../../../src/services/place-service.ts";
 import { PlaceService } from "../../../src/services/place-service.ts";
+import { recordingEventBus } from "../../support.ts";
 import { emptyTables, migratedContainer } from "../support.ts";
 
 /**
@@ -67,7 +68,10 @@ afterAll(async (): Promise<void> => {
 });
 
 function serviceOver(repository: CountingRepository): IPlaceService {
-	return new PlaceService({ placeRepository: repository });
+	return new PlaceService({
+		placeRepository: repository,
+		eventBus: recordingEventBus().eventBus,
+	});
 }
 
 /** Stores one place at each position, in a single statement. */

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { EVENT_TYPES } from "@location-mcp/contracts";
 import { validate } from "@scalar/openapi-parser";
 import type { App } from "../../src/app.ts";
 import { createApp } from "../../src/app.ts";
@@ -7,6 +8,8 @@ import type { TestContainer } from "../support.ts";
 import { BASE_CONFIG, createTestContainer } from "../support.ts";
 
 interface Operation {
+	description?: string;
+	parameters?: { name: string; in: string }[];
 	responses?: Record<
 		string,
 		{
@@ -114,8 +117,28 @@ describe("OpenAPI document", () => {
 			"GET /api/v1/jobs/{id}",
 			"GET /api/v1/jobs/{id}/result",
 			"DELETE /api/v1/jobs/{id}",
+			"GET /api/v1/events",
 		]) {
 			expect(documented).toContain(route);
+		}
+	});
+
+	test("describes the event stream as text/event-stream, with Last-Event-ID and every event type", async () => {
+		const document: OpenApiDocument = await documentOf(appWith());
+		const operation: Operation | undefined =
+			document.paths["/api/v1/events"]?.["get"];
+		expect(Object.keys(operation?.responses?.["200"]?.content ?? {})).toEqual([
+			"text/event-stream",
+		]);
+		expect(operation?.parameters).toEqual([
+			expect.objectContaining({ name: "Last-Event-ID", in: "header" }),
+		]);
+		for (const type of EVENT_TYPES) {
+			expect(operation?.description).toContain(`\`${type}\``);
+		}
+		for (const schema of ["Place", "Job"]) {
+			expect(operation?.description).toContain(`\`${schema}\``);
+			expect(document.components.schemas).toHaveProperty(schema);
 		}
 	});
 
@@ -196,14 +219,18 @@ describe("OpenAPI document", () => {
 		}
 	});
 
-	test("describes the 400 of the conversion endpoint with the validation problem", async () => {
+	test("describes the 400 of the conversion endpoint as the validation problem or plain problem details", async () => {
 		const document: OpenApiDocument = await documentOf(appWith());
 		const content: { schema?: unknown } | undefined =
 			document.paths["/api/v1/conversions"]?.["post"]?.responses?.["400"]
 				?.content?.["application/problem+json"];
 		expect(content).toBeDefined();
-		const schema: Record<string, unknown> = resolve(document, content?.schema);
-		const properties: Record<string, Record<string, unknown>> = schema[
+		const [validation, plain]: Record<string, unknown>[] = (
+			(content?.schema as { anyOf?: unknown[] }).anyOf ?? []
+		).map(
+			(schema: unknown): Record<string, unknown> => resolve(document, schema),
+		);
+		const properties: Record<string, Record<string, unknown>> = validation?.[
 			"properties"
 		] as Record<string, Record<string, unknown>>;
 		// A single-valued enum is how the generator writes a constant.
@@ -211,29 +238,41 @@ describe("OpenAPI document", () => {
 			enum: ["/api/v1/problems/validation-error"],
 		});
 		expect(properties).toHaveProperty("errors");
+		// A body that is not JSON.
+		expect(plain).toBe(document.components.schemas["ProblemDetails"]);
 	});
 
-	test("describes every error response of the body endpoints as problem details", async () => {
+	test("describes every error response of the endpoints that take a JSON body as problem details, 415 included", async () => {
 		const document: OpenApiDocument = await documentOf(appWith());
-		for (const path of [
-			"/api/v1/conversions",
-			"/api/v1/geodesy/distance",
-			"/api/v1/geodesy/destination",
-			"/api/v1/geodesy/area",
-		]) {
+		const problem: { $ref: string } = {
+			$ref: "#/components/schemas/ProblemDetails",
+		};
+		for (const [path, method, statuses] of [
+			["/api/v1/conversions", "post", ["200"]],
+			["/api/v1/conversions/batch", "post", ["202"]],
+			["/api/v1/geodesy/distance", "post", ["200"]],
+			["/api/v1/geodesy/destination", "post", ["200"]],
+			["/api/v1/geodesy/area", "post", ["200"]],
+			["/api/v1/places", "post", ["201", "409"]],
+			["/api/v1/places/{id}", "patch", ["200", "404", "409"]],
+		] as const) {
 			const responses: NonNullable<Operation["responses"]> =
-				document.paths[path]?.["post"]?.responses ?? {};
-			expect(Object.keys(responses).sort()).toEqual([
-				"200",
-				"400",
-				"413",
-				"500",
-			]);
-			for (const status of ["400", "413", "500"]) {
+				document.paths[path]?.[method]?.responses ?? {};
+			const errors: string[] = ["400", "413", "415", "500"];
+			expect(Object.keys(responses).sort()).toEqual(
+				[...statuses, ...errors].sort(),
+			);
+			for (const status of [...errors, ...statuses.slice(1)]) {
 				expect(Object.keys(responses[status]?.content ?? {})).toEqual([
 					"application/problem+json",
 				]);
 			}
+			const schemaOf: (status: string) => unknown = (status: string): unknown =>
+				responses[status]?.content?.["application/problem+json"]?.schema;
+			expect(schemaOf("400")).toEqual({
+				anyOf: [{ $ref: "#/components/schemas/ValidationProblem" }, problem],
+			});
+			expect(schemaOf("415")).toEqual(problem);
 		}
 	});
 

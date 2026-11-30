@@ -18,6 +18,8 @@ import type { IPlaceRepository } from "./repositories/place-repository.ts";
 import { PlaceRepository } from "./repositories/place-repository.ts";
 import type { IConversionService } from "./services/conversion-service.ts";
 import { ConversionService } from "./services/conversion-service.ts";
+import type { IEventBus } from "./services/event-bus.ts";
+import { EventBus } from "./services/event-bus.ts";
 import type { IJobRunner } from "./services/job-runner.ts";
 import { JobRunner } from "./services/job-runner.ts";
 import type { IJobService } from "./services/job-service.ts";
@@ -34,6 +36,7 @@ export interface Cradle {
 	logger: Logger;
 	dataSource: DataSource;
 	databaseProbe: IDatabaseProbe;
+	eventBus: IEventBus;
 	conversionService: IConversionService;
 	measurementService: IMeasurementService;
 	placeRepository: IPlaceRepository;
@@ -69,6 +72,7 @@ export function buildContainer(
 				}
 			}),
 		databaseProbe: asClass(DatabaseProbe).singleton(),
+		eventBus: asClass(EventBus).singleton(),
 		conversionService: asClass(ConversionService).singleton(),
 		measurementService: asClass(MeasurementService).singleton(),
 		placeRepository: asClass(PlaceRepository).singleton(),

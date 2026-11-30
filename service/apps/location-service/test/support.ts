@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { EventPayloads } from "@location-mcp/contracts";
 import type { AwilixContainer } from "awilix";
 import { asValue } from "awilix";
 import type { DestinationStream } from "pino";
@@ -9,6 +10,11 @@ import { buildContainer } from "../src/container.ts";
 import type { IDatabaseProbe } from "../src/database.ts";
 import { createLogger } from "../src/logger.ts";
 import type { IConversionService } from "../src/services/conversion-service.ts";
+import type {
+	IEventBus,
+	ISubscription,
+	PublishedEventType,
+} from "../src/services/event-bus.ts";
 import type { IJobService } from "../src/services/job-service.ts";
 import type { IMeasurementService } from "../src/services/measurement-service.ts";
 import type { IPlaceService } from "../src/services/place-service.ts";
@@ -52,6 +58,7 @@ export interface TestContainerOptions {
 	config?: ServiceConfig;
 	version?: VersionInfo;
 	databaseProbe?: IDatabaseProbe;
+	eventBus?: IEventBus;
 	conversionService?: IConversionService;
 	measurementService?: IMeasurementService;
 	placeService?: IPlaceService;
@@ -85,6 +92,9 @@ export function createTestContainer(
 	if (options.databaseProbe !== undefined) {
 		container.register({ databaseProbe: asValue(options.databaseProbe) });
 	}
+	if (options.eventBus !== undefined) {
+		container.register({ eventBus: asValue(options.eventBus) });
+	}
 	if (options.conversionService !== undefined) {
 		container.register({
 			conversionService: asValue(options.conversionService),
@@ -102,6 +112,36 @@ export function createTestContainer(
 		container.register({ jobService: asValue(options.jobService) });
 	}
 	return { container, logs };
+}
+
+/** A published event: its type and its payload. */
+export type Published = [PublishedEventType, EventPayloads[PublishedEventType]];
+
+export interface RecordingEventBus {
+	eventBus: IEventBus;
+	/** What was published so far, in order. */
+	published: Published[];
+}
+
+/** An event bus that records what is published; its subscriptions end at once. */
+export function recordingEventBus(): RecordingEventBus {
+	const published: Published[] = [];
+	return {
+		eventBus: {
+			publish: (
+				type: PublishedEventType,
+				data: EventPayloads[PublishedEventType],
+			): void => {
+				published.push([type, data]);
+			},
+			subscribe: (): ISubscription => ({
+				ended: Promise.resolve(),
+				cancel: (): void => undefined,
+			}),
+			close: (): void => undefined,
+		},
+		published,
+	};
 }
 
 /** The reason the promise rejects with; fails when it resolves. */

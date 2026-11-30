@@ -108,9 +108,14 @@ When shutdown starts, the service SHALL end every open event stream, so that ope
 
 ### Requirement: Stalled clients
 
-The service SHALL end the stream of a client whose undelivered events exceed the size of the event buffer, so that a stalled client cannot hold unbounded memory; the client can resume with `Last-Event-ID`.
+The service SHALL end the stream of a client whose undelivered live events exceed the size of the event buffer, events replayed on resumption not counted, or which has taken no heartbeat for the configured `idle_timeout_ms`, so that a stalled client holds neither unbounded memory nor its stream forever; the client can resume with `Last-Event-ID`.
 
 #### Scenario: Delivery stalls
 
 - **WHEN** delivery to a client stops progressing and more events than the buffer holds are published
 - **THEN** that client's stream is ended, and other clients keep receiving events
+
+#### Scenario: Quiet stream stalls
+
+- **WHEN** delivery to a client stops progressing and a heartbeat waits for it for the idle timeout while no event is published
+- **THEN** that client's stream is ended

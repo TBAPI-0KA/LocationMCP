@@ -4,7 +4,12 @@ import type {
 	JobStatus,
 	LlhPoint,
 } from "@location-mcp/contracts";
-import type { Repository, UpdateResult } from "typeorm";
+import type {
+	DataSource,
+	EntityManager,
+	Repository,
+	UpdateResult,
+} from "typeorm";
 import { In } from "typeorm";
 import type { Cradle } from "../container.ts";
 import type { JobPoint, JobRecord, JobRow } from "../entities/job.ts";
@@ -33,22 +38,38 @@ export interface IJobRepository {
 	findQueuedIds(): Promise<string[]>;
 	/** Makes a queued job running and answers its input; undefined when it is not queued. */
 	start(id: string, now: Date): Promise<JobInput | undefined>;
-	/** Stores the progress of a running job; false when it does not run. */
-	progress(id: string, processed: number, now: Date): Promise<boolean>;
-	/** Completes a running job with its result, every point processed; false when it does not run. */
-	complete(id: string, result: ConvertedPoint[], now: Date): Promise<boolean>;
-	/** Makes a running job failed with the error; false when it does not run. */
-	fail(id: string, error: string, now: Date): Promise<boolean>;
-	/** Makes every running job failed with the error. */
-	failRunning(error: string, now: Date): Promise<void>;
+	/** Stores the progress of a running job and answers the job; undefined when it does not run. */
+	progress(
+		id: string,
+		processed: number,
+		now: Date,
+	): Promise<JobRecord | undefined>;
+	/**
+	 * Completes a running job with its result, every point processed, and answers the job;
+	 * undefined when it does not run.
+	 */
+	complete(
+		id: string,
+		result: ConvertedPoint[],
+		now: Date,
+	): Promise<JobRecord | undefined>;
+	/**
+	 * Makes a queued or running job failed with the error and answers it; undefined when it is
+	 * neither. A queued job fails when it could not be started.
+	 */
+	fail(id: string, error: string, now: Date): Promise<JobRecord | undefined>;
+	/** Makes every running job failed with the error and answers them, in id order. */
+	failRunning(error: string, now: Date): Promise<JobRecord[]>;
 	/** Cancels a queued or running job and answers it; undefined when no such job has the id. */
 	cancel(id: string, now: Date): Promise<JobRecord | undefined>;
 }
 
 export class JobRepository implements IJobRepository {
+	private readonly dataSource: DataSource;
 	private readonly jobs: Repository<JobRow>;
 
 	public constructor({ dataSource }: Pick<Cradle, "dataSource">) {
+		this.dataSource = dataSource;
 		this.jobs = dataSource.getRepository(jobEntity);
 	}
 
@@ -69,22 +90,16 @@ export class JobRepository implements IJobRepository {
 	}
 
 	public async findQueuedIds(): Promise<string[]> {
-		const rows: JobRow[] = await this.jobs.find({
-			select: { id: true },
-			where: { status: "queued" },
-			order: { id: "ASC" },
-		});
-		return rows.map((row: JobRow): string => row.id);
+		return await this.findIds("queued");
 	}
 
 	public async start(id: string, now: Date): Promise<JobInput | undefined> {
-		if (
-			!(await this.change(id, ["queued"], {
-				status: "running",
-				startedAt: now,
-				updatedAt: now,
-			}))
-		) {
+		const started: JobRecord | undefined = await this.change(id, ["queued"], {
+			status: "running",
+			startedAt: now,
+			updatedAt: now,
+		});
+		if (started === undefined) {
 			return undefined;
 		}
 		// The input never changes, so reading it after the update needs no lock.
@@ -104,7 +119,7 @@ export class JobRepository implements IJobRepository {
 		id: string,
 		processed: number,
 		now: Date,
-	): Promise<boolean> {
+	): Promise<JobRecord | undefined> {
 		return await this.change(id, ["running"], { processed, updatedAt: now });
 	}
 
@@ -112,7 +127,7 @@ export class JobRepository implements IJobRepository {
 		id: string,
 		result: ConvertedPoint[],
 		now: Date,
-	): Promise<boolean> {
+	): Promise<JobRecord | undefined> {
 		return await this.change(id, ["running"], {
 			status: "completed",
 			result,
@@ -122,8 +137,12 @@ export class JobRepository implements IJobRepository {
 		});
 	}
 
-	public async fail(id: string, error: string, now: Date): Promise<boolean> {
-		return await this.change(id, ["running"], {
+	public async fail(
+		id: string,
+		error: string,
+		now: Date,
+	): Promise<JobRecord | undefined> {
+		return await this.change(id, ["queued", "running"], {
 			status: "failed",
 			error,
 			finishedAt: now,
@@ -131,33 +150,56 @@ export class JobRepository implements IJobRepository {
 		});
 	}
 
-	public async failRunning(error: string, now: Date): Promise<void> {
-		await this.jobs.update(
-			{ status: "running" },
-			{ status: "failed", error, finishedAt: now, updatedAt: now },
-		);
+	public async failRunning(error: string, now: Date): Promise<JobRecord[]> {
+		const failed: JobRecord[] = [];
+		for (const id of await this.findIds("running")) {
+			const job: JobRecord | undefined = await this.fail(id, error, now);
+			if (job !== undefined) {
+				failed.push(job);
+			}
+		}
+		return failed;
 	}
 
 	public async cancel(id: string, now: Date): Promise<JobRecord | undefined> {
-		const cancelled: boolean = await this.change(id, ["queued", "running"], {
+		return await this.change(id, ["queued", "running"], {
 			status: "cancelled",
 			finishedAt: now,
 			updatedAt: now,
 		});
-		// A cancelled job changes no more, so the row read back is the one cancelled.
-		return cancelled ? await this.findById(id) : undefined;
 	}
 
-	/** Applies the change when the job is in one of the statuses; false when it is in none. */
+	/** The ids of the jobs in the status, in id order. */
+	private async findIds(status: JobStatus): Promise<string[]> {
+		const rows: JobRow[] = await this.jobs.find({
+			select: { id: true },
+			where: { status },
+			order: { id: "ASC" },
+		});
+		return rows.map((row: JobRow): string => row.id);
+	}
+
+	/**
+	 * Applies the change when the job is in one of the statuses and answers the job as changed;
+	 * undefined when it is in none.
+	 */
 	private async change(
 		id: string,
 		statuses: JobStatus[],
 		change: Partial<JobRow>,
-	): Promise<boolean> {
-		const result: UpdateResult = await this.jobs.update(
-			{ id, status: In(statuses) },
-			change,
+	): Promise<JobRecord | undefined> {
+		return await this.dataSource.transaction(
+			async (manager: EntityManager): Promise<JobRecord | undefined> => {
+				const jobs: Repository<JobRow> = manager.getRepository(jobEntity);
+				const result: UpdateResult = await jobs.update(
+					{ id, status: In(statuses) },
+					change,
+				);
+				// The update holds the row until the commit, so the job read back is the one it changed.
+				return result.affected === 1
+					? await jobs.findOneByOrFail({ id })
+					: undefined;
+			},
 		);
-		return result.affected === 1;
 	}
 }

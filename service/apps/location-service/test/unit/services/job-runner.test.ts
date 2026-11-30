@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type {
 	ConversionRequest,
 	ConvertedPoint,
+	Job,
 	JobStatus,
 	LlhPoint,
 } from "@location-mcp/contracts";
@@ -18,8 +19,18 @@ import {
 	INTERRUPTED_ERROR,
 	JobRunner,
 } from "../../../src/services/job-runner.ts";
-import type { TestContainer } from "../../support.ts";
-import { BASE_CONFIG, createTestContainer, waitFor } from "../../support.ts";
+import { toJob } from "../../../src/services/job-service.ts";
+import type {
+	Published,
+	RecordingEventBus,
+	TestContainer,
+} from "../../support.ts";
+import {
+	BASE_CONFIG,
+	createTestContainer,
+	recordingEventBus,
+	waitFor,
+} from "../../support.ts";
 
 const NOW: Date = new Date("2026-03-14T09:26:53.589Z");
 const ORIGIN: LlhPoint = { latitude: 48.8584, longitude: 2.2945, height: 35 };
@@ -46,17 +57,19 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 	);
 	const started: string[] = [];
 	const writes: Write[] = [];
+	/** The row as changed; undefined when it is in none of the statuses. */
 	function change(
 		id: string,
 		statuses: JobStatus[],
 		patch: Partial<JobRow>,
-	): boolean {
+	): JobRow | undefined {
 		const row: JobRow | undefined = rows.get(id);
 		if (row === undefined || !statuses.includes(row.status)) {
-			return false;
+			return undefined;
 		}
-		rows.set(id, { ...row, ...patch });
-		return true;
+		const changed: JobRow = { ...row, ...patch };
+		rows.set(id, changed);
+		return changed;
 	}
 	const repository: IJobRepository = {
 		insert: (job: JobRecord): Promise<void> => {
@@ -75,15 +88,12 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 					.sort(),
 			),
 		start: (id: string, now: Date): Promise<JobInput | undefined> => {
-			const row: JobRow | undefined = rows.get(id);
-			if (
-				row === undefined ||
-				!change(id, ["queued"], {
-					status: "running",
-					startedAt: now,
-					updatedAt: now,
-				})
-			) {
+			const row: JobRow | undefined = change(id, ["queued"], {
+				status: "running",
+				startedAt: now,
+				updatedAt: now,
+			});
+			if (row === undefined) {
 				return Promise.resolve(undefined);
 			}
 			started.push(id);
@@ -94,7 +104,11 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 				points: row.points,
 			});
 		},
-		progress: (id: string, processed: number, now: Date): Promise<boolean> => {
+		progress: (
+			id: string,
+			processed: number,
+			now: Date,
+		): Promise<JobRecord | undefined> => {
 			writes.push(["progress", id, processed]);
 			return Promise.resolve(
 				change(id, ["running"], { processed, updatedAt: now }),
@@ -104,7 +118,7 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 			id: string,
 			result: ConvertedPoint[],
 			now: Date,
-		): Promise<boolean> => {
+		): Promise<JobRecord | undefined> => {
 			writes.push(["complete", id]);
 			return Promise.resolve(
 				change(id, ["running"], {
@@ -116,10 +130,14 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 				}),
 			);
 		},
-		fail: (id: string, error: string, now: Date): Promise<boolean> => {
+		fail: (
+			id: string,
+			error: string,
+			now: Date,
+		): Promise<JobRecord | undefined> => {
 			writes.push(["fail", id, error]);
 			return Promise.resolve(
-				change(id, ["running"], {
+				change(id, ["queued", "running"], {
 					status: "failed",
 					error,
 					finishedAt: now,
@@ -127,26 +145,25 @@ function fakeRepository(...jobs: JobRow[]): FakeRepository {
 				}),
 			);
 		},
-		failRunning: (error: string, now: Date): Promise<void> => {
-			for (const id of rows.keys()) {
-				change(id, ["running"], {
-					status: "failed",
-					error,
-					finishedAt: now,
-					updatedAt: now,
-				});
-			}
-			return Promise.resolve();
-		},
+		failRunning: (error: string, now: Date): Promise<JobRecord[]> =>
+			Promise.resolve(
+				[...rows.keys()].sort().flatMap((id: string): JobRow[] => {
+					const failed: JobRow | undefined = change(id, ["running"], {
+						status: "failed",
+						error,
+						finishedAt: now,
+						updatedAt: now,
+					});
+					return failed === undefined ? [] : [failed];
+				}),
+			),
 		cancel: (id: string, now: Date): Promise<JobRecord | undefined> =>
 			Promise.resolve(
 				change(id, ["queued", "running"], {
 					status: "cancelled",
 					finishedAt: now,
 					updatedAt: now,
-				})
-					? rows.get(id)
-					: undefined,
+				}),
 			),
 	};
 	return { repository, rows, started, writes };
@@ -208,6 +225,7 @@ function recordingConversion(
 interface Runner {
 	runner: IJobRunner;
 	logs: Record<string, unknown>[];
+	published: Published[];
 }
 
 const runners: IJobRunner[] = [];
@@ -219,14 +237,16 @@ function runnerWith(
 		.conversionService,
 ): Runner {
 	const { container, logs }: TestContainer = createTestContainer();
+	const { eventBus, published }: RecordingEventBus = recordingEventBus();
 	const runner: IJobRunner = new JobRunner({
 		jobRepository: repository,
 		conversionService,
+		eventBus,
 		logger: container.cradle.logger,
 		config: { ...BASE_CONFIG, jobs: { ...BASE_CONFIG.jobs, ...jobs } },
 	});
 	runners.push(runner);
-	return { runner, logs };
+	return { runner, logs, published };
 }
 
 function statusOf(fake: FakeRepository, id: string): JobStatus | undefined {
@@ -235,6 +255,15 @@ function statusOf(fake: FakeRepository, id: string): JobStatus | undefined {
 
 function writesOf(fake: FakeRepository, id: string): Write[] {
 	return fake.writes.filter((write: Write): boolean => write[1] === id);
+}
+
+/** The type, status and progress of each event published. */
+function summaryOf(published: Published[]): [string, string, number][] {
+	return published.map(([type, data]: Published): [string, string, number] => [
+		type,
+		(data as Job).status,
+		(data as Job).processed,
+	]);
 }
 
 afterEach(async (): Promise<void> => {
@@ -250,13 +279,13 @@ describe("a job", () => {
 		const fake: FakeRepository = fakeRepository(job);
 		const { conversionService, requests }: RecordingConversion =
 			recordingConversion();
-		const { runner }: Runner = runnerWith(
+		const { runner, published }: Runner = runnerWith(
 			fake.repository,
 			{},
 			conversionService,
 		);
 		runner.enqueue(job.id);
-		await waitFor((): boolean => statusOf(fake, job.id) === "completed");
+		await waitFor((): boolean => published.length === 1);
 		expect(requests).toEqual(
 			job.points.map(
 				(point: JobRow["points"][number]): ConversionRequest =>
@@ -269,11 +298,15 @@ describe("a job", () => {
 			),
 		);
 		const row: JobRow | undefined = fake.rows.get(job.id);
+		expect(row?.status).toBe("completed");
 		expect(row?.result).toEqual(job.points);
 		expect(row?.processed).toBe(3);
 		expect(row?.startedAt).toBeInstanceOf(Date);
 		expect(row?.finishedAt).toBeInstanceOf(Date);
 		expect(writesOf(fake, job.id)).toEqual([["complete", job.id]]);
+		// The job as stored, without its points or result.
+		expect(published).toEqual([["job.completed", toJob(row ?? job)]]);
+		expect(published[0]?.[1]).not.toHaveProperty("result");
 	});
 
 	test("writes the progress whenever the interval has passed since the last write", async () => {
@@ -286,13 +319,13 @@ describe("a job", () => {
 				setSystemTime(new Date(Date.now() + 30));
 			},
 		);
-		const { runner }: Runner = runnerWith(
+		const { runner, published }: Runner = runnerWith(
 			fake.repository,
 			{ progress_interval_ms: 100 },
 			conversionService,
 		);
 		runner.enqueue(job.id);
-		await waitFor((): boolean => statusOf(fake, job.id) === "completed");
+		await waitFor((): boolean => published.length === 3);
 		// 120 ms after the start, 120 ms after that; the last point completes the job instead.
 		expect(writesOf(fake, job.id)).toEqual([
 			["progress", job.id, 4],
@@ -300,12 +333,17 @@ describe("a job", () => {
 			["complete", job.id],
 		]);
 		expect(fake.rows.get(job.id)?.processed).toBe(10);
+		expect(summaryOf(published)).toEqual([
+			["job.progress", "running", 4],
+			["job.progress", "running", 8],
+			["job.completed", "completed", 10],
+		]);
 	});
 
-	test("fails with a generic error when a conversion throws, and logs the cause", async () => {
+	test("fails with a generic error when a conversion throws, publishes the job and logs the cause", async () => {
 		const job: JobRow = queuedJob(3);
 		const fake: FakeRepository = fakeRepository(job);
-		const { runner, logs }: Runner = runnerWith(
+		const { runner, logs, published }: Runner = runnerWith(
 			fake.repository,
 			{},
 			recordingConversion((request: ConversionRequest): void => {
@@ -315,15 +353,49 @@ describe("a job", () => {
 			}).conversionService,
 		);
 		runner.enqueue(job.id);
-		await waitFor((): boolean => statusOf(fake, job.id) === "failed");
+		await waitFor((): boolean => published.length === 1);
 		const row: JobRow | undefined = fake.rows.get(job.id);
+		expect(row?.status).toBe("failed");
 		expect(row?.error).toBe(FAILED_ERROR);
 		expect(row?.error).not.toContain("secret-sauce");
 		expect(row?.finishedAt).toBeInstanceOf(Date);
+		expect(published).toEqual([["job.failed", toJob(row ?? job)]]);
 		const logged: Record<string, unknown> | undefined = logs.find(
 			(line: Record<string, unknown>): boolean => line["msg"] === "Job failed",
 		);
 		expect(JSON.stringify(logged)).toContain("secret-sauce");
+		expect(logged?.["jobId"]).toBe(job.id);
+	});
+
+	test("fails from queued with the generic error when its start cannot be stored, publishes the job and frees the slot", async () => {
+		const job: JobRow = queuedJob(2);
+		const next: JobRow = queuedJob(1);
+		const fake: FakeRepository = fakeRepository(job, next);
+		const { runner, logs, published }: Runner = runnerWith(
+			{
+				...fake.repository,
+				start: (id: string, now: Date): Promise<JobInput | undefined> =>
+					id === job.id
+						? Promise.reject(new Error("connection reset"))
+						: fake.repository.start(id, now),
+			},
+			{ concurrency: 1 },
+		);
+		runner.enqueue(job.id);
+		runner.enqueue(next.id);
+		await waitFor((): boolean => statusOf(fake, next.id) === "completed");
+		const row: JobRow | undefined = fake.rows.get(job.id);
+		expect(row).toMatchObject({
+			status: "failed",
+			error: FAILED_ERROR,
+			startedAt: null,
+		});
+		expect(row?.finishedAt).toBeInstanceOf(Date);
+		expect(published[0]).toEqual(["job.failed", toJob(row ?? job)]);
+		const logged: Record<string, unknown> | undefined = logs.find(
+			(line: Record<string, unknown>): boolean => line["msg"] === "Job failed",
+		);
+		expect(JSON.stringify(logged)).toContain("connection reset");
 		expect(logged?.["jobId"]).toBe(job.id);
 	});
 });
@@ -346,7 +418,7 @@ describe("slots", () => {
 					id: string,
 					result: ConvertedPoint[],
 					now: Date,
-				): Promise<boolean> => {
+				): Promise<JobRecord | undefined> => {
 					await new Promise<void>((resolve: () => void): void => {
 						gates.set(id, resolve);
 					});
@@ -411,7 +483,7 @@ describe("cancellation", () => {
 		const fake: FakeRepository = fakeRepository(job, next);
 		const { conversionService, requests }: RecordingConversion =
 			recordingConversion();
-		const { runner }: Runner = runnerWith(
+		const { runner, published }: Runner = runnerWith(
 			fake.repository,
 			{ concurrency: 1, point_delay_ms: LONG_DELAY_MS },
 			conversionService,
@@ -435,9 +507,10 @@ describe("cancellation", () => {
 			status: "cancelled",
 			processed: 0,
 		});
+		expect(published).toEqual([]);
 	});
 
-	test("a progress write that finds the job no longer running ends it without a write", async () => {
+	test("a progress write that finds the job no longer running ends it without a write or an event", async () => {
 		setSystemTime(NOW);
 		const job: JobRow = queuedJob(10);
 		const fake: FakeRepository = fakeRepository(job);
@@ -445,7 +518,7 @@ describe("cancellation", () => {
 			recordingConversion((): void => {
 				setSystemTime(new Date(Date.now() + 30));
 			});
-		const { runner }: Runner = runnerWith(
+		const { runner, published }: Runner = runnerWith(
 			{
 				...fake.repository,
 				// A cancellation got there first.
@@ -453,7 +526,7 @@ describe("cancellation", () => {
 					id: string,
 					processed: number,
 					now: Date,
-				): Promise<boolean> => {
+				): Promise<JobRecord | undefined> => {
 					await fake.repository.cancel(id, now);
 					return await fake.repository.progress(id, processed, now);
 				},
@@ -467,20 +540,63 @@ describe("cancellation", () => {
 		expect(requests).toHaveLength(4);
 		expect(writesOf(fake, job.id)).toEqual([["progress", job.id, 4]]);
 		expect(statusOf(fake, job.id)).toBe("cancelled");
+		expect(published).toEqual([]);
 	});
 
-	test("a completion that loses to a cancellation writes nothing more and logs nothing", async () => {
+	test("a progress stored just before a cancellation that aborts the job is not published after it", async () => {
+		setSystemTime(NOW);
+		const job: JobRow = queuedJob(10);
+		const fake: FakeRepository = fakeRepository(job);
+		const { conversionService, requests }: RecordingConversion =
+			recordingConversion((): void => {
+				setSystemTime(new Date(Date.now() + 30));
+			});
+		const { runner, published }: Runner = runnerWith(
+			{
+				...fake.repository,
+				// The progress is stored; the job service cancels and aborts before the runner goes on.
+				progress: async (
+					id: string,
+					processed: number,
+					now: Date,
+				): Promise<JobRecord | undefined> => {
+					const stored: JobRecord | undefined = await fake.repository.progress(
+						id,
+						processed,
+						now,
+					);
+					await fake.repository.cancel(id, now);
+					runner.abort(id);
+					return stored;
+				},
+			},
+			{ progress_interval_ms: 100 },
+			conversionService,
+		);
+		runner.enqueue(job.id);
+		await waitFor((): boolean => fake.writes.length === 1);
+		await runner.stop();
+		expect(requests).toHaveLength(4);
+		expect(writesOf(fake, job.id)).toEqual([["progress", job.id, 4]]);
+		expect(fake.rows.get(job.id)).toMatchObject({
+			status: "cancelled",
+			processed: 4,
+		});
+		expect(published).toEqual([]);
+	});
+
+	test("a completion that loses to a cancellation writes nothing more, publishes nothing and logs nothing", async () => {
 		const job: JobRow = queuedJob(3);
 		const next: JobRow = queuedJob(1);
 		const fake: FakeRepository = fakeRepository(job, next);
-		const { runner, logs }: Runner = runnerWith(
+		const { runner, logs, published }: Runner = runnerWith(
 			{
 				...fake.repository,
 				complete: async (
 					id: string,
 					result: ConvertedPoint[],
 					now: Date,
-				): Promise<boolean> => {
+				): Promise<JobRecord | undefined> => {
 					if (id === job.id) {
 						await fake.repository.cancel(id, now);
 					}
@@ -491,13 +607,19 @@ describe("cancellation", () => {
 		);
 		runner.enqueue(job.id);
 		runner.enqueue(next.id);
-		await waitFor((): boolean => statusOf(fake, next.id) === "completed");
+		await waitFor((): boolean => published.length === 1);
 		expect(writesOf(fake, job.id)).toEqual([["complete", job.id]]);
 		expect(fake.rows.get(job.id)).toMatchObject({
 			status: "cancelled",
 			result: null,
 			processed: 0,
 		});
+		expect(
+			published.map(([type, data]: Published): [string, string] => [
+				type,
+				(data as Job).id,
+			]),
+		).toEqual([["job.completed", next.id]]);
 		expect(
 			logs.filter(
 				(line: Record<string, unknown>): boolean => line["level"] === 50,
@@ -515,8 +637,8 @@ describe("cancellation", () => {
 	});
 });
 
-describe("recover", () => {
-	test("fails the running jobs as interrupted and queues the queued ones in id order", async () => {
+describe("startup", () => {
+	test("fails the running jobs as interrupted, publishing them, and queues the queued ones in id order", async () => {
 		const running: JobRow = queuedJob(2, {
 			status: "running",
 			startedAt: NOW,
@@ -531,16 +653,44 @@ describe("recover", () => {
 			running,
 			first,
 		);
-		const { runner }: Runner = runnerWith(fake.repository, { concurrency: 1 });
-		await runner.recover();
-		expect(fake.rows.get(running.id)).toMatchObject({
+		const { runner, published }: Runner = runnerWith(fake.repository, {
+			concurrency: 1,
+		});
+		await runner.failInterrupted();
+		await runner.resumeQueued();
+		const interrupted: JobRow | undefined = fake.rows.get(running.id);
+		expect(interrupted).toMatchObject({
 			status: "failed",
 			error: INTERRUPTED_ERROR,
 		});
-		expect(fake.rows.get(running.id)?.finishedAt).toBeInstanceOf(Date);
+		expect(interrupted?.finishedAt).toBeInstanceOf(Date);
+		expect(published).toEqual([["job.failed", toJob(interrupted ?? running)]]);
 		await waitFor((): boolean => statusOf(fake, second.id) === "completed");
 		expect(fake.started).toEqual([first.id, second.id]);
 		expect(fake.rows.get(finished.id)).toEqual(finished);
+	});
+
+	test("in two steps: the running jobs fail as interrupted first, and the queued ones start only once resumed", async () => {
+		const running: JobRow = queuedJob(2, {
+			status: "running",
+			startedAt: NOW,
+		});
+		const queued: JobRow = queuedJob(1);
+		const fake: FakeRepository = fakeRepository(running, queued);
+		const { runner, published }: Runner = runnerWith(fake.repository);
+		await runner.failInterrupted();
+		const interrupted: JobRow | undefined = fake.rows.get(running.id);
+		expect(interrupted).toMatchObject({
+			status: "failed",
+			error: INTERRUPTED_ERROR,
+		});
+		expect(published).toEqual([["job.failed", toJob(interrupted ?? running)]]);
+		expect(fake.started).toEqual([]);
+		expect(statusOf(fake, queued.id)).toBe("queued");
+
+		await runner.resumeQueued();
+		await waitFor((): boolean => statusOf(fake, queued.id) === "completed");
+		expect(fake.started).toEqual([queued.id]);
 	});
 });
 
@@ -550,7 +700,7 @@ describe("stop", () => {
 		const waiting: JobRow = queuedJob(5);
 		const later: JobRow = queuedJob(5);
 		const fake: FakeRepository = fakeRepository(job, waiting, later);
-		const { runner }: Runner = runnerWith(fake.repository, {
+		const { runner, published }: Runner = runnerWith(fake.repository, {
 			concurrency: 1,
 			point_delay_ms: LONG_DELAY_MS,
 		});
@@ -579,6 +729,7 @@ describe("stop", () => {
 		runner.enqueue(later.id);
 		expect(fake.started).toEqual([job.id]);
 		expect(fake.writes).toEqual([]);
+		expect(published).toEqual([]);
 		expect(statusOf(fake, job.id)).toBe("running");
 		expect(statusOf(fake, waiting.id)).toBe("queued");
 		expect(statusOf(fake, later.id)).toBe("queued");
@@ -595,11 +746,11 @@ describe("stop", () => {
 					id: string,
 					result: ConvertedPoint[],
 					now: Date,
-				): Promise<boolean> =>
+				): Promise<JobRecord | undefined> =>
 					id === job.id
 						? Promise.reject(new Error("connection lost"))
 						: fake.repository.complete(id, result, now),
-				fail: (): Promise<boolean> =>
+				fail: (): Promise<JobRecord | undefined> =>
 					Promise.reject(new Error("connection still lost")),
 			},
 			{ concurrency: 1 },

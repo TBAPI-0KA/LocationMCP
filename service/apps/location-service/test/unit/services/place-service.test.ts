@@ -12,11 +12,16 @@ import type { BoundingBox, Llh } from "@location-mcp/geodesy";
 import { boundingBox, geodesicDirect } from "@location-mcp/geodesy";
 import type { PlaceRecord } from "../../../src/entities/place.ts";
 import { ProblemError } from "../../../src/problem.ts";
-import type { IPlaceRepository } from "../../../src/repositories/place-repository.ts";
+import type {
+	IPlaceRepository,
+	Written,
+} from "../../../src/repositories/place-repository.ts";
 import { PlaceNameConflictError } from "../../../src/repositories/place-repository.ts";
+import type { IEventBus } from "../../../src/services/event-bus.ts";
 import type { IPlaceService } from "../../../src/services/place-service.ts";
 import { PlaceService } from "../../../src/services/place-service.ts";
-import { rejectionOf } from "../../support.ts";
+import type { Published, RecordingEventBus } from "../../support.ts";
+import { recordingEventBus, rejectionOf } from "../../support.ts";
 
 const NOW: Date = new Date("2026-03-14T09:26:53.589Z");
 const ID: string = "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90";
@@ -51,11 +56,14 @@ function repository(
 	overrides: Partial<IPlaceRepository> = {},
 ): IPlaceRepository {
 	return {
-		insert: (): Promise<void> => Promise.resolve(),
+		insert: (place: PlaceRecord, written?: Written): Promise<void> => {
+			written?.(place);
+			return Promise.resolve();
+		},
 		findById: (): Promise<PlaceRecord | undefined> =>
 			Promise.resolve(undefined),
 		update: (): Promise<PlaceRecord | undefined> => Promise.resolve(undefined),
-		delete: (): Promise<boolean> => Promise.resolve(false),
+		delete: (): Promise<PlaceRecord | undefined> => Promise.resolve(undefined),
 		listAfter: (): Promise<PlaceRecord[]> => Promise.resolve([]),
 		findInBox: (): Promise<PlaceRecord[]> => Promise.resolve([]),
 		...overrides,
@@ -68,12 +76,20 @@ function updating(current: PlaceRecord): IPlaceRepository {
 		update: (
 			_id: string,
 			change: (place: PlaceRecord) => PlaceRecord,
-		): Promise<PlaceRecord | undefined> => Promise.resolve(change(current)),
+			written?: Written,
+		): Promise<PlaceRecord | undefined> => {
+			const changed: PlaceRecord = change(current);
+			written?.(changed);
+			return Promise.resolve(changed);
+		},
 	});
 }
 
-function serviceWith(placeRepository: IPlaceRepository): IPlaceService {
-	return new PlaceService({ placeRepository });
+function serviceWith(
+	placeRepository: IPlaceRepository,
+	eventBus: IEventBus = recordingEventBus().eventBus,
+): IPlaceService {
+	return new PlaceService({ placeRepository, eventBus });
 }
 
 async function problemOf(promise: Promise<unknown>): Promise<ProblemDetails> {
@@ -146,18 +162,38 @@ describe("create", () => {
 		expect(new Set(ids).size).toBe(3);
 	});
 
-	test("answers a name the repository finds taken with 409 place-name-taken", async () => {
+	test("publishes place.created with the place it answers, before the insert commits", async () => {
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
+		const atCommit: Published[] = [];
+		const place: Place = await serviceWith(
+			repository({
+				insert: (record: PlaceRecord, written?: Written): Promise<void> => {
+					written?.(record);
+					atCommit.push(...published);
+					return Promise.resolve();
+				},
+			}),
+			eventBus,
+		).create(CREATE);
+		expect(published).toEqual([["place.created", place]]);
+		expect(atCommit).toEqual(published);
+	});
+
+	test("answers a name the repository finds taken with 409 place-name-taken, publishing nothing", async () => {
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
 		const service: IPlaceService = serviceWith(
 			repository({
 				insert: (): Promise<void> =>
 					Promise.reject(new PlaceNameConflictError()),
 			}),
+			eventBus,
 		);
 		expect(await problemOf(service.create(CREATE))).toMatchObject({
 			type: "/api/v1/problems/place-name-taken",
 			title: "Place Name Taken",
 			status: 409,
 		});
+		expect(published).toEqual([]);
 	});
 
 	test("lets other failures of the repository through", async () => {
@@ -273,11 +309,43 @@ describe("update", () => {
 		expect(ids).toEqual([ID]);
 	});
 
-	test("answers an unknown id with 404", async () => {
+	test("publishes place.updated with the new values and updatedAt, before the update commits", async () => {
+		setSystemTime(LATER);
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
+		const atCommit: Published[] = [];
+		const place: Place = await serviceWith(
+			repository({
+				update: (
+					_id: string,
+					change: (place: PlaceRecord) => PlaceRecord,
+					written?: Written,
+				): Promise<PlaceRecord | undefined> => {
+					const changed: PlaceRecord = change(stored());
+					written?.(changed);
+					atCommit.push(...published);
+					return Promise.resolve(changed);
+				},
+			}),
+			eventBus,
+		).update(ID, { height: 99 });
+		expect(published).toEqual([["place.updated", place]]);
+		expect(atCommit).toEqual(published);
+		expect(place).toMatchObject({
+			height: 99,
+			updatedAt: LATER.toISOString(),
+		});
+	});
+
+	test("answers an unknown id with 404, publishing nothing", async () => {
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
 		expect(
-			(await problemOf(serviceWith(repository()).update(ID, { height: 1 })))
-				.status,
+			(
+				await problemOf(
+					serviceWith(repository(), eventBus).update(ID, { height: 1 }),
+				)
+			).status,
 		).toBe(404);
+		expect(published).toEqual([]);
 	});
 
 	test("answers a taken name with 409 place-name-taken", async () => {
@@ -294,17 +362,52 @@ describe("update", () => {
 });
 
 describe("delete", () => {
-	test("resolves when the repository deleted the place", async () => {
+	test("publishes place.deleted with the place as the repository deleted it, before the deletion commits", async () => {
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
+		const ids: string[] = [];
+		const atCommit: Published[] = [];
 		const service: IPlaceService = serviceWith(
-			repository({ delete: (): Promise<boolean> => Promise.resolve(true) }),
+			repository({
+				delete: (
+					id: string,
+					written?: Written,
+				): Promise<PlaceRecord | undefined> => {
+					ids.push(id);
+					const deleted: PlaceRecord = stored({ description: "Art" });
+					written?.(deleted);
+					atCommit.push(...published);
+					return Promise.resolve(deleted);
+				},
+			}),
+			eventBus,
 		);
 		await service.delete(ID);
+		expect(ids).toEqual([ID]);
+		expect(atCommit).toEqual(published);
+		expect(published).toEqual([
+			[
+				"place.deleted",
+				{
+					id: ID,
+					name: "Louvre",
+					description: "Art",
+					latitude: 48.8606,
+					longitude: 2.3376,
+					height: 35,
+					tags: ["museum"],
+					createdAt: "2026-03-14T09:26:53.589Z",
+					updatedAt: "2026-03-14T09:26:53.589Z",
+				},
+			],
+		]);
 	});
 
-	test("answers an unknown id with 404", async () => {
-		expect((await problemOf(serviceWith(repository()).delete(ID))).status).toBe(
-			404,
-		);
+	test("answers an unknown id with 404, publishing nothing", async () => {
+		const { eventBus, published }: RecordingEventBus = recordingEventBus();
+		expect(
+			(await problemOf(serviceWith(repository(), eventBus).delete(ID))).status,
+		).toBe(404);
+		expect(published).toEqual([]);
 	});
 });
 

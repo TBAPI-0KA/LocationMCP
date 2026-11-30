@@ -23,6 +23,14 @@ export async function migratedContainer(
 	return container;
 }
 
+/** Runs the startup steps of the job runner in the order main.ts does: fail the interrupted, then resume the queued. */
+export async function recoverJobs(
+	container: AwilixContainer<Cradle>,
+): Promise<void> {
+	await container.cradle.jobRunner.failInterrupted();
+	await container.cradle.jobRunner.resumeQueued();
+}
+
 /** Empties the table of every entity, so that no test sees the data of another. */
 export async function emptyTables(dataSource: DataSource): Promise<void> {
 	for (const metadata of dataSource.entityMetadatas) {

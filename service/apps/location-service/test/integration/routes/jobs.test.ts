@@ -24,7 +24,7 @@ import type { Cradle } from "../../../src/container.ts";
 import type { JobRecord } from "../../../src/entities/job.ts";
 import type { IConversionService } from "../../../src/services/conversion-service.ts";
 import { waitFor } from "../../support.ts";
-import { emptyTables, migratedContainer } from "../support.ts";
+import { emptyTables, migratedContainer, recoverJobs } from "../support.ts";
 
 const BATCH_PATH: string = "/api/v1/conversions/batch";
 const JOBS: string = "/api/v1/jobs";
@@ -70,7 +70,7 @@ async function start(
 		jobs,
 		conversionService === undefined ? {} : { conversionService },
 	);
-	await container.cradle.jobRunner.recover();
+	await recoverJobs(container);
 	const stack: Stack = { container, app: createApp(container.cradle) };
 	stacks.push(stack);
 	return stack;

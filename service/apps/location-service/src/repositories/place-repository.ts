@@ -2,7 +2,6 @@ import type { BoundingBox, DegreeRange, Llh } from "@location-mcp/geodesy";
 import { WGS84 } from "@location-mcp/geodesy";
 import type {
 	DataSource,
-	DeleteResult,
 	EntityManager,
 	Repository,
 	SelectQueryBuilder,
@@ -27,21 +26,31 @@ export interface NearestQuery {
 	limit: number;
 }
 
+/**
+ * Told the place a write stores, as it stored it, after the write and before the commit: what it
+ * reports of a place follows the order of the commits, which the row lock of a change sets.
+ */
+export type Written = (place: PlaceRecord) => void;
+
 export interface IPlaceRepository {
 	/** Stores a new place; rejects with PlaceNameConflictError when its name is taken. */
-	insert(place: PlaceRecord): Promise<void>;
+	insert(place: PlaceRecord, written?: Written): Promise<void>;
 	findById(id: string): Promise<PlaceRecord | undefined>;
 	/**
-	 * Stores what `change` makes of the place, holding its row locked from the read to the write,
+	 * Stores what `change` makes of the place, holding its row locked from the read to the commit,
 	 * so concurrent changes apply one after the other. Resolves undefined when no place has the
 	 * id; rejects with PlaceNameConflictError when the new name is taken.
 	 */
 	update(
 		id: string,
 		change: (place: PlaceRecord) => PlaceRecord,
+		written?: Written,
 	): Promise<PlaceRecord | undefined>;
-	/** Resolves false when no place has the id. */
-	delete(id: string): Promise<boolean>;
+	/**
+	 * Deletes the place, holding its row locked from the read to the commit, and resolves it as it
+	 * was, which `written` is told; undefined when no place has the id.
+	 */
+	delete(id: string, written?: Written): Promise<PlaceRecord | undefined>;
 	/** Up to `limit` places with ids after `after`, or from the first, in id order. */
 	listAfter(after: string | undefined, limit: number): Promise<PlaceRecord[]>;
 	/**
@@ -106,10 +115,16 @@ export class PlaceRepository implements IPlaceRepository {
 		this.places = dataSource.getRepository(placeEntity);
 	}
 
-	public async insert(place: PlaceRecord): Promise<void> {
-		await this.mapNameConflict(async (): Promise<void> => {
-			await this.places.insert(place);
-		});
+	public async insert(place: PlaceRecord, written?: Written): Promise<void> {
+		await this.mapNameConflict(
+			(): Promise<void> =>
+				this.dataSource.transaction(
+					async (manager: EntityManager): Promise<void> => {
+						await manager.getRepository(placeEntity).insert(place);
+						written?.(place);
+					},
+				),
+		);
 	}
 
 	public async findById(id: string): Promise<PlaceRecord | undefined> {
@@ -119,6 +134,7 @@ export class PlaceRepository implements IPlaceRepository {
 	public async update(
 		id: string,
 		change: (place: PlaceRecord) => PlaceRecord,
+		written?: Written,
 	): Promise<PlaceRecord | undefined> {
 		return await this.mapNameConflict(
 			(): Promise<PlaceRecord | undefined> =>
@@ -126,25 +142,39 @@ export class PlaceRepository implements IPlaceRepository {
 					async (manager: EntityManager): Promise<PlaceRecord | undefined> => {
 						const places: Repository<PlaceRecord> =
 							manager.getRepository(placeEntity);
-						const current: PlaceRecord | null = await places
-							.createQueryBuilder("place")
-							.setLock("pessimistic_write")
-							.where("place.id = :id", { id })
-							.getOne();
+						const current: PlaceRecord | null = await this.findLocked(
+							places,
+							id,
+						);
 						if (current === null) {
 							return undefined;
 						}
 						const changed: PlaceRecord = change(current);
 						await places.update({ id }, changed);
+						written?.(changed);
 						return changed;
 					},
 				),
 		);
 	}
 
-	public async delete(id: string): Promise<boolean> {
-		const result: DeleteResult = await this.places.delete({ id });
-		return (result.affected ?? 0) > 0;
+	public async delete(
+		id: string,
+		written?: Written,
+	): Promise<PlaceRecord | undefined> {
+		return await this.dataSource.transaction(
+			async (manager: EntityManager): Promise<PlaceRecord | undefined> => {
+				const places: Repository<PlaceRecord> =
+					manager.getRepository(placeEntity);
+				const current: PlaceRecord | null = await this.findLocked(places, id);
+				if (current === null) {
+					return undefined;
+				}
+				await places.delete({ id });
+				written?.(current);
+				return current;
+			},
+		);
 	}
 
 	public async listAfter(
@@ -193,6 +223,18 @@ export class PlaceRepository implements IPlaceRepository {
 			);
 		}
 		return await query.getMany();
+	}
+
+	/** The place, its row locked until the transaction of `places` ends; null when none has the id. */
+	private async findLocked(
+		places: Repository<PlaceRecord>,
+		id: string,
+	): Promise<PlaceRecord | null> {
+		return await places
+			.createQueryBuilder("place")
+			.setLock("pessimistic_write")
+			.where("place.id = :id", { id })
+			.getOne();
 	}
 
 	/** Turns a unique violation of the name index into PlaceNameConflictError. */

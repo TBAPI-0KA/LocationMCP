@@ -1,10 +1,10 @@
 import type { RouteConfig } from "@hono/zod-openapi";
+import { z } from "@hono/zod-openapi";
 import {
 	PROBLEM_CONTENT_TYPE,
 	problemDetailsSchema,
 	validationProblemSchema,
 } from "@location-mcp/contracts";
-import type { z } from "zod";
 
 /**
  * A route with typed request parts, which is what makes `c.req.valid()` typed for each target.
@@ -45,23 +45,33 @@ export function problemResponseConfig(
 	return { description, content: { [PROBLEM_CONTENT_TYPE]: { schema } } };
 }
 
-export const INVALID_BODY_RESPONSE: ResponseConfig = problemResponseConfig(
-	"The request does not match the schema, or is not JSON.",
-	validationProblemSchema,
-);
-
 export const INVALID_PARAMETERS_RESPONSE: ResponseConfig =
 	problemResponseConfig(
 		"A path or query parameter does not match the schema.",
 		validationProblemSchema,
 	);
 
-export const TOO_LARGE_RESPONSE: ResponseConfig = problemResponseConfig(
-	"The request body exceeds the configured limit.",
-	problemDetailsSchema,
-);
-
 export const UNEXPECTED_ERROR_RESPONSE: ResponseConfig = problemResponseConfig(
 	"An unexpected error occurred.",
 	problemDetailsSchema,
 );
+
+/** The error responses of every endpoint that takes a JSON body. */
+export const JSON_BODY_ERROR_RESPONSES: Record<
+	400 | 413 | 415 | 500,
+	ResponseConfig
+> = {
+	400: problemResponseConfig(
+		"The request does not match the schema, with validation problem details; or its body is not JSON, with plain problem details.",
+		z.union([validationProblemSchema, problemDetailsSchema]),
+	),
+	413: problemResponseConfig(
+		"The request body exceeds the configured limit.",
+		problemDetailsSchema,
+	),
+	415: problemResponseConfig(
+		"The Content-Type of the request body is missing or not JSON.",
+		problemDetailsSchema,
+	),
+	500: UNEXPECTED_ERROR_RESPONSE,
+};

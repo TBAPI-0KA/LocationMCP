@@ -12,6 +12,7 @@ import {
 } from "./problem.ts";
 import { registerConversionRoutes } from "./routes/conversions.ts";
 import { registerDocsRoutes } from "./routes/docs.ts";
+import { registerEventRoutes } from "./routes/events.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
 import { registerJobRoutes } from "./routes/jobs.ts";
 import { registerMeasurementRoutes } from "./routes/measurements.ts";
@@ -26,6 +27,7 @@ export function createApp(
 		| "logger"
 		| "version"
 		| "databaseProbe"
+		| "eventBus"
 		| "conversionService"
 		| "measurementService"
 		| "placeService"
@@ -83,6 +85,7 @@ export function createApp(
 	registerMeasurementRoutes(app, cradle);
 	registerPlaceRoutes(app, cradle);
 	registerJobRoutes(app, cradle);
+	registerEventRoutes(app, cradle);
 	registerDocsRoutes(app, cradle);
 	return app;
 }

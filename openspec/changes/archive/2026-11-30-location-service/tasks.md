@@ -20,6 +20,6 @@
 
 ## 6. Commit "Add event stream" — archives `add-event-stream` and this change
 
-- [ ] 6.1 Implement `add-event-stream` and archive it
-- [ ] 6.2 Mark stage 2 done in `openspec/ROADMAP.md`
-- [ ] 6.3 Archive `location-service`
+- [x] 6.1 Implement `add-event-stream` and archive it
+- [x] 6.2 Mark stage 2 done in `openspec/ROADMAP.md`
+- [x] 6.3 Archive `location-service`

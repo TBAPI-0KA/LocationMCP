@@ -5,9 +5,11 @@ import { join } from "node:path";
 import type { AwilixContainer } from "awilix";
 import type { DataSource } from "typeorm";
 import type { Cradle } from "../../src/container.ts";
+import type { JobRecord } from "../../src/entities/job.ts";
 import { REPO_ROOT, SERVICE_ROOT, waitFor } from "../support.ts";
 import {
 	appliedMigrations,
+	emptyTables,
 	migratedContainer,
 	tableExists,
 } from "./support.ts";
@@ -192,6 +194,73 @@ describe("migrations at startup", () => {
 				);
 			expect(messages).toContain("Database migration failed");
 			expect(messages).not.toContain("Listening");
+		},
+		STARTUP_TIMEOUT_MS,
+	);
+});
+
+describe("jobs at startup", () => {
+	test(
+		"with its port taken, the service exits non-zero having failed the job left running, and leaves the queued job queued",
+		async () => {
+			const container: AwilixContainer<Cradle> = await migratedContainer();
+			const { path, port }: ConfigFile = await configFile();
+			const taken: Bun.Server<undefined> = Bun.serve({
+				hostname: "127.0.0.1",
+				port,
+				fetch: (): Response => new Response(""),
+			});
+			try {
+				const now: Date = new Date();
+				const record: Omit<JobRecord, "id" | "status"> = {
+					from: "llh",
+					to: "ecef",
+					origin: null,
+					total: 1,
+					processed: 0,
+					error: null,
+					createdAt: now,
+					updatedAt: now,
+					startedAt: null,
+					finishedAt: null,
+				};
+				const running: JobRecord = {
+					...record,
+					id: Bun.randomUUIDv7(),
+					status: "running",
+					startedAt: now,
+				};
+				const queued: JobRecord = {
+					...record,
+					id: Bun.randomUUIDv7(),
+					status: "queued",
+				};
+				for (const job of [running, queued]) {
+					await container.cradle.jobRepository.insert(job, [
+						{ latitude: 1, longitude: 2, height: 0 },
+					]);
+				}
+
+				const child: Child = spawn(
+					[ENTRY_POINT, "--config", path],
+					SERVICE_ROOT,
+				);
+				const [, exitCode]: [string, number] = await Promise.all([
+					new Response(child.stderr).text(),
+					child.exited,
+				]);
+				expect(exitCode).not.toBe(0);
+				expect(
+					await container.cradle.jobRepository.findById(running.id),
+				).toMatchObject({ status: "failed", error: "interrupted" });
+				expect(
+					await container.cradle.jobRepository.findById(queued.id),
+				).toEqual(queued);
+			} finally {
+				await taken.stop(true);
+				await emptyTables(container.cradle.dataSource);
+				await container.dispose();
+			}
 		},
 		STARTUP_TIMEOUT_MS,
 	);

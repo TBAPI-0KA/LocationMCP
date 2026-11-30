@@ -16,12 +16,7 @@ import type { Cradle } from "../container.ts";
 import { JOBS_PATH } from "./jobs.ts";
 import type { JsonPostRoute } from "./json-post.ts";
 import { jsonPostRoute } from "./json-post.ts";
-import {
-	INVALID_BODY_RESPONSE,
-	jsonBody,
-	TOO_LARGE_RESPONSE,
-	UNEXPECTED_ERROR_RESPONSE,
-} from "./openapi.ts";
+import { JSON_BODY_ERROR_RESPONSES, jsonBody } from "./openapi.ts";
 
 type Route = JsonPostRoute<ConversionRequest>;
 type BatchRoute = JsonPostRoute<BatchConversionRequest>;
@@ -61,9 +56,7 @@ function batchConversionRoute(maxPoints: number): BatchRoute {
 				}),
 				content: { "application/json": { schema: jobSchema } },
 			},
-			400: INVALID_BODY_RESPONSE,
-			413: TOO_LARGE_RESPONSE,
-			500: UNEXPECTED_ERROR_RESPONSE,
+			...JSON_BODY_ERROR_RESPONSES,
 		},
 	});
 }

@@ -13,12 +13,14 @@ import type { Cradle } from "../container.ts";
 import type { JobRecord } from "../entities/job.ts";
 import { ProblemError, toProblem } from "../problem.ts";
 import type { IJobRepository } from "../repositories/job-repository.ts";
+import type { IEventBus } from "./event-bus.ts";
 import type { IJobRunner } from "./job-runner.ts";
 
 /**
  * Batch conversion jobs. Rejects with ProblemError for what the client must see: 404 for an id no
  * job has, 409 `job-not-completed` for the result of a job that has none, 409 `job-finished` for
- * the cancellation of a completed or failed job; both conflicts carry the job's status.
+ * the cancellation of a completed or failed job; both conflicts carry the job's status. Publishes
+ * a cancellation once it is stored; the runner publishes the rest.
  */
 export interface IJobService {
 	/** Stores the batch as a queued job and hands it to the runner. */
@@ -52,7 +54,8 @@ function finished(jobStatus: JobStatus): JobFinishedProblem {
 	};
 }
 
-function toJob(record: JobRecord): Job {
+/** The job as the REST API and the events represent it, without its points. */
+export function toJob(record: JobRecord): Job {
 	return {
 		id: record.id,
 		status: record.status,
@@ -77,13 +80,16 @@ function toJob(record: JobRecord): Job {
 export class JobService implements IJobService {
 	private readonly jobRepository: IJobRepository;
 	private readonly jobRunner: IJobRunner;
+	private readonly eventBus: IEventBus;
 
 	public constructor({
 		jobRepository,
 		jobRunner,
-	}: Pick<Cradle, "jobRepository" | "jobRunner">) {
+		eventBus,
+	}: Pick<Cradle, "jobRepository" | "jobRunner" | "eventBus">) {
 		this.jobRepository = jobRepository;
 		this.jobRunner = jobRunner;
+		this.eventBus = eventBus;
 	}
 
 	public async submit(request: BatchConversionRequest): Promise<Job> {
@@ -126,8 +132,11 @@ export class JobService implements IJobService {
 			new Date(),
 		);
 		if (cancelled !== undefined) {
+			const job: Job = toJob(cancelled);
+			// With the abort in one step: the runner then publishes no progress after the cancellation.
+			this.eventBus.publish("job.cancelled", job);
 			this.jobRunner.abort(id);
-			return toJob(cancelled);
+			return job;
 		}
 		// Neither queued nor running: a status a job never leaves.
 		const record: JobRecord = await this.find(id);

@@ -13,7 +13,8 @@ import type { IJobRepository } from "../../../src/repositories/job-repository.ts
 import type { IJobRunner } from "../../../src/services/job-runner.ts";
 import type { IJobService } from "../../../src/services/job-service.ts";
 import { JobService } from "../../../src/services/job-service.ts";
-import { rejectionOf } from "../../support.ts";
+import type { Published, RecordingEventBus } from "../../support.ts";
+import { recordingEventBus, rejectionOf } from "../../support.ts";
 
 const NOW: Date = new Date("2026-03-14T09:26:53.589Z");
 const LATER: Date = new Date("2026-03-14T09:27:03.589Z");
@@ -67,10 +68,10 @@ function repository(
 			Promise.resolve(undefined),
 		findQueuedIds: (): Promise<string[]> => Promise.resolve([]),
 		start: (): Promise<undefined> => Promise.resolve(undefined),
-		progress: (): Promise<boolean> => Promise.resolve(false),
-		complete: (): Promise<boolean> => Promise.resolve(false),
-		fail: (): Promise<boolean> => Promise.resolve(false),
-		failRunning: (): Promise<void> => Promise.resolve(),
+		progress: (): Promise<undefined> => Promise.resolve(undefined),
+		complete: (): Promise<undefined> => Promise.resolve(undefined),
+		fail: (): Promise<undefined> => Promise.resolve(undefined),
+		failRunning: (): Promise<JobRecord[]> => Promise.resolve([]),
 		cancel: (): Promise<JobRecord | undefined> => Promise.resolve(undefined),
 		...overrides,
 	};
@@ -78,7 +79,8 @@ function repository(
 
 function runner(calls: Call[]): IJobRunner {
 	return {
-		recover: (): Promise<void> => Promise.resolve(),
+		failInterrupted: (): Promise<void> => Promise.resolve(),
+		resumeQueued: (): Promise<void> => Promise.resolve(),
 		enqueue: (id: string): void => {
 			calls.push(["enqueue", id]);
 		},
@@ -92,16 +94,20 @@ function runner(calls: Call[]): IJobRunner {
 interface Service {
 	service: IJobService;
 	calls: Call[];
+	published: Published[];
 }
 
 function serviceWith(overrides: Partial<IJobRepository> = {}): Service {
 	const calls: Call[] = [];
+	const { eventBus, published }: RecordingEventBus = recordingEventBus();
 	return {
 		service: new JobService({
 			jobRepository: repository(calls, overrides),
 			jobRunner: runner(calls),
+			eventBus,
 		}),
 		calls,
+		published,
 	};
 }
 
@@ -122,9 +128,9 @@ afterEach((): void => {
 });
 
 describe("submit", () => {
-	test("stores a queued job with a UUIDv7 id and its points, then queues it", async () => {
+	test("stores a queued job with a UUIDv7 id and its points, then queues it, publishing nothing", async () => {
 		setSystemTime(NOW);
-		const { service, calls }: Service = serviceWith();
+		const { service, calls, published }: Service = serviceWith();
 		const job: Job = await service.submit(BATCH);
 		expect(job.id).toMatch(UUID_V7);
 		expect(job).toEqual({
@@ -141,6 +147,7 @@ describe("submit", () => {
 			["insert", stored({ id: job.id }), BATCH.points],
 			["enqueue", job.id],
 		]);
+		expect(published).toEqual([]);
 	});
 
 	test("keeps the origin", async () => {
@@ -240,19 +247,20 @@ describe("result", () => {
 });
 
 describe("cancel", () => {
-	test("answers the job the repository cancelled and aborts its run", async () => {
+	test("answers the job the repository cancelled, publishes job.cancelled with it and aborts its run", async () => {
 		const cancelled: JobRecord = stored({
 			status: "cancelled",
 			updatedAt: LATER,
 			finishedAt: LATER,
 		});
-		const { service, calls }: Service = serviceWith({
+		const { service, calls, published }: Service = serviceWith({
 			cancel: (id: string): Promise<JobRecord | undefined> => {
 				calls.push(["cancel", id]);
 				return Promise.resolve(cancelled);
 			},
 		});
-		expect(await service.cancel(ID)).toMatchObject({
+		const job: Job = await service.cancel(ID);
+		expect(job).toMatchObject({
 			status: "cancelled",
 			finishedAt: LATER.toISOString(),
 		});
@@ -260,20 +268,22 @@ describe("cancel", () => {
 			["cancel", ID],
 			["abort", ID],
 		]);
+		expect(published).toEqual([["job.cancelled", job]]);
 	});
 
-	test("answers a job cancelled before as it is, without an abort", async () => {
+	test("answers a job cancelled before as it is, without an abort or an event", async () => {
 		const record: JobRecord = stored({
 			status: "cancelled",
 			updatedAt: NOW,
 			finishedAt: NOW,
 		});
-		const { service, calls }: Service = serviceWith(finding(record));
+		const { service, calls, published }: Service = serviceWith(finding(record));
 		expect(await service.cancel(ID)).toMatchObject({
 			status: "cancelled",
 			finishedAt: NOW.toISOString(),
 		});
 		expect(calls).toEqual([]);
+		expect(published).toEqual([]);
 	});
 
 	test("answers a completed or failed job with 409 job-finished and its status", async () => {
@@ -282,7 +292,7 @@ describe("cancel", () => {
 			"completed",
 			"failed",
 		] as const satisfies JobStatus[]) {
-			const { service, calls }: Service = serviceWith(
+			const { service, calls, published }: Service = serviceWith(
 				finding(stored({ status })),
 			);
 			expect(await problemOf(service.cancel(ID))).toMatchObject({
@@ -292,6 +302,7 @@ describe("cancel", () => {
 				jobStatus: status,
 			});
 			expect(calls).toEqual([]);
+			expect(published).toEqual([]);
 		}
 	});
 

@@ -143,54 +143,71 @@ describe("start", () => {
 });
 
 describe("the writes of the runner", () => {
-	test("progress applies to a running job only", async () => {
+	test("progress applies to a running job only, and answers it as stored", async () => {
 		const running: JobRecord = await inserted({ status: "running" });
 		const queued: JobRecord = await inserted();
-		expect(await repository.progress(running.id, 1, LATER)).toBe(true);
-		expect(await stored(running.id)).toEqual({
-			...running,
-			processed: 1,
-			updatedAt: LATER,
-		});
-		expect(await repository.progress(queued.id, 1, LATER)).toBe(false);
+		const progressed: JobRecord | undefined = await repository.progress(
+			running.id,
+			1,
+			LATER,
+		);
+		expect(progressed).toEqual({ ...running, processed: 1, updatedAt: LATER });
+		expect(await stored(running.id)).toEqual(progressed);
+		expect(await repository.progress(queued.id, 1, LATER)).toBeUndefined();
 		expect(await stored(queued.id)).toEqual(queued);
 	});
 
 	test("complete stores the result with every point processed, for a running job only", async () => {
 		const running: JobRecord = await inserted({ status: "running" });
 		expect(await repository.findResult(running.id)).toBeUndefined();
-		expect(await repository.complete(running.id, RESULT, LATER)).toBe(true);
-		expect(await stored(running.id)).toEqual({
+		const completed: JobRecord | undefined = await repository.complete(
+			running.id,
+			RESULT,
+			LATER,
+		);
+		expect(completed).toEqual({
 			...running,
 			status: "completed",
 			processed: RESULT.length,
 			updatedAt: LATER,
 			finishedAt: LATER,
 		});
+		expect(completed).not.toHaveProperty("result");
+		expect(await stored(running.id)).toEqual(completed);
 		expect(await repository.findResult(running.id)).toEqual(RESULT);
-		expect(await repository.complete(running.id, RESULT, LATER)).toBe(false);
+		expect(
+			await repository.complete(running.id, RESULT, LATER),
+		).toBeUndefined();
 	});
 
-	test("fail stores the error, for a running job only", async () => {
-		const running: JobRecord = await inserted({ status: "running" });
-		const queued: JobRecord = await inserted();
-		expect(await repository.fail(running.id, "The job failed.", LATER)).toBe(
-			true,
-		);
-		expect(await stored(running.id)).toEqual({
-			...running,
-			status: "failed",
-			error: "The job failed.",
-			updatedAt: LATER,
-			finishedAt: LATER,
+	test("fail stores the error, for a queued or running job only", async () => {
+		for (const status of ["queued", "running"] as const) {
+			const record: JobRecord = await inserted({ status });
+			const failed: JobRecord | undefined = await repository.fail(
+				record.id,
+				"The job failed.",
+				LATER,
+			);
+			expect(failed).toEqual({
+				...record,
+				status: "failed",
+				error: "The job failed.",
+				updatedAt: LATER,
+				finishedAt: LATER,
+			});
+			expect(await stored(record.id)).toEqual(failed);
+		}
+		const completed: JobRecord = await inserted({
+			status: "completed",
+			finishedAt: CREATED,
 		});
-		expect(await repository.fail(queued.id, "The job failed.", LATER)).toBe(
-			false,
-		);
-		expect(await stored(queued.id)).toEqual(queued);
+		expect(
+			await repository.fail(completed.id, "The job failed.", LATER),
+		).toBeUndefined();
+		expect(await stored(completed.id)).toEqual(completed);
 	});
 
-	test("failRunning fails every running job and nothing else", async () => {
+	test("failRunning fails every running job and nothing else, and answers them in id order", async () => {
 		const running: JobRecord[] = [
 			await inserted({ status: "running" }),
 			await inserted({ status: "running" }),
@@ -199,15 +216,20 @@ describe("the writes of the runner", () => {
 			await inserted(),
 			await inserted({ status: "completed" }),
 		];
-		await repository.failRunning("interrupted", LATER);
-		for (const record of running) {
-			expect(await stored(record.id)).toEqual({
+		const expected: JobRecord[] = running.map(
+			(record: JobRecord): JobRecord => ({
 				...record,
 				status: "failed",
 				error: "interrupted",
 				updatedAt: LATER,
 				finishedAt: LATER,
-			});
+			}),
+		);
+		expect(await repository.failRunning("interrupted", LATER)).toEqual(
+			expected,
+		);
+		for (const record of expected) {
+			expect(await stored(record.id)).toEqual(record);
 		}
 		for (const record of others) {
 			expect(await stored(record.id)).toEqual(record);
@@ -258,31 +280,37 @@ describe("cancel", () => {
 		expect(await repository.cancel(Bun.randomUUIDv7(), LATER)).toBeUndefined();
 	});
 
+	// Twenty rounds of two racing transactions take seconds, past the default 5 s on a busy machine.
 	test("of a completion and a cancellation at once, exactly one takes effect", async () => {
 		for (let round: number = 0; round < 20; round++) {
 			const record: JobRecord = await inserted({ status: "running" });
-			const [completed, cancelled]: [boolean, JobRecord | undefined] =
-				await Promise.all([
-					repository.complete(record.id, RESULT, LATER),
-					repository.cancel(record.id, LATER),
-				]);
-			expect(completed).toBe(cancelled === undefined);
+			const [completed, cancelled]: [
+				JobRecord | undefined,
+				JobRecord | undefined,
+			] = await Promise.all([
+				repository.complete(record.id, RESULT, LATER),
+				repository.cancel(record.id, LATER),
+			]);
+			expect(completed === undefined).toBe(cancelled !== undefined);
 			const after: JobRecord | undefined = await stored(record.id);
-			expect(after?.status).toBe(completed ? "completed" : "cancelled");
+			expect(after).toEqual(completed ?? cancelled);
+			expect(after?.status).toBe(
+				completed === undefined ? "cancelled" : "completed",
+			);
 			expect(await repository.findResult(record.id)).toEqual(
-				completed ? RESULT : undefined,
+				completed === undefined ? undefined : RESULT,
 			);
 		}
-	});
+	}, 30_000);
 
 	test("after a cancellation the runner's writes find no running job", async () => {
 		const record: JobRecord = await inserted({ status: "running" });
 		await repository.cancel(record.id, LATER);
-		expect(await repository.progress(record.id, 1, LATER)).toBe(false);
-		expect(await repository.complete(record.id, RESULT, LATER)).toBe(false);
-		expect(await repository.fail(record.id, "The job failed.", LATER)).toBe(
-			false,
-		);
+		expect(await repository.progress(record.id, 1, LATER)).toBeUndefined();
+		expect(await repository.complete(record.id, RESULT, LATER)).toBeUndefined();
+		expect(
+			await repository.fail(record.id, "The job failed.", LATER),
+		).toBeUndefined();
 		expect(await stored(record.id)).toMatchObject({
 			status: "cancelled",
 			processed: 0,

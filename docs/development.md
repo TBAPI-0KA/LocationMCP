@@ -86,6 +86,7 @@ The service answers under `http://127.0.0.1:43260/api/v1`. Errors are RFC 9457 p
 - `GET /api/v1/jobs/{id}`: the job's `status` (`queued`, `running`, `completed`, `failed` or `cancelled`) and its progress, `processed` of `total` points; a failed job carries an `error`.
 - `GET /api/v1/jobs/{id}/result`: the converted points in input order, only once the job is completed; before that it answers 409 `job-not-completed` with the job's `jobStatus`.
 - `DELETE /api/v1/jobs/{id}`: cancels a queued or running job and answers it; repeating the request answers 200 again. A completed or failed job answers 409 `job-finished` with its `jobStatus`.
+- `GET /api/v1/events`: server-sent events, one per change. `place.created`, `place.updated` and `place.deleted` carry the place, a deletion the place as it was; `job.progress`, `job.completed`, `job.failed` and `job.cancelled` carry the job as `GET /api/v1/jobs/{id}` answers it. Event ids are integers that keep increasing, across restarts too. A client that reconnects with `Last-Event-ID` gets the events it missed from the latest 1000; when they cannot continue from that id, the stream starts with a `reset` event, and the client resynchronizes over REST. A `: heartbeat` comment comes at once and then at half `idle_timeout_ms`. A client that falls more than 1000 events behind is disconnected.
 - `GET /api/v1/openapi.json`: the OpenAPI 3.1 document, generated from the request and response schemas.
 
 ```bash
@@ -98,6 +99,13 @@ curl -i -X POST http://127.0.0.1:43260/api/v1/conversions/batch -H 'Content-Type
 curl http://127.0.0.1:43260/api/v1/jobs/<id>
 curl http://127.0.0.1:43260/api/v1/jobs/<id>/result
 curl http://127.0.0.1:43260/api/v1/openapi.json
+```
+
+Follow the event stream in one shell while creating places or running a batch in another; `-N` turns off curl's buffering, so each event shows as it arrives. After a disconnect, pass the id of the last event received to resume after it:
+
+```bash
+curl -N http://127.0.0.1:43260/api/v1/events
+curl -N -H 'Last-Event-ID: <id>' http://127.0.0.1:43260/api/v1/events
 ```
 
 ## The MCP server for stdio hosts
@@ -181,7 +189,7 @@ Each app takes its file with `--config <path>`. The option is required and has n
 The service's `[http]` section also sets two limits:
 
 - `max_body_bytes`: the largest request body; a larger one is answered with 413 problem details, whether it declares its length or arrives in chunks. Bun's own limit is lifted so that this one answers.
-- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting.
+- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting. The event stream turns it off for its own connection, because Bun does not count the stream's writes as activity, and back on once the stream ends.
 
 The service's `[jobs]` section sets how batch conversions run:
 
