@@ -12,3 +12,8 @@ receive_timeout_ms = 30000
 [log]
 filter = "info,rmcp=warn"
 format = "text"
+
+[service]
+# The location service that scripts/up.sh publishes on loopback.
+url = "http://127.0.0.1:43260"
+request_timeout_ms = 10000

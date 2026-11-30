@@ -1,17 +1,20 @@
-//! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras,
-//! health, shutdown.
+//! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras, a
+//! stateless tool call, health, shutdown.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::support::{
-	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, start_server, within,
-	write_config,
+	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, free_address,
+	start_server, start_server_with, within, write_config,
 };
+use axum::{Router, routing::post};
+use location_client::http::{HttpClientConfig, HttpLocationService};
+use location_mcp_server::tools::errors::SERVICE_UNAVAILABLE;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
-	net::TcpStream,
+	net::{TcpListener, TcpStream},
 	process::Command,
 };
 
@@ -27,17 +30,21 @@ fn client() -> Client {
 		.expect("client")
 }
 
-fn discover_request(client: &Client, url: &str) -> RequestBuilder {
-	let meta = json!({
+/// The `_meta` every 2026-07-28 request carries.
+fn modern_meta() -> Value {
+	json!({
 		"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 		"io.modelcontextprotocol/clientInfo": { "name": "test", "version": "0" },
 		"io.modelcontextprotocol/clientCapabilities": {},
-	});
+	})
+}
+
+fn discover_request(client: &Client, url: &str) -> RequestBuilder {
 	let body = json!({
 		"jsonrpc": "2.0",
 		"id": 1,
 		"method": "server/discover",
-		"params": { "_meta": meta },
+		"params": { "_meta": modern_meta() },
 	});
 	client
 		.post(url)
@@ -45,6 +52,33 @@ fn discover_request(client: &Client, url: &str) -> RequestBuilder {
 		.header("Content-Type", "application/json")
 		.header("MCP-Protocol-Version", "2026-07-28")
 		.header("Mcp-Method", "server/discover")
+		.body(body.to_string())
+}
+
+/// A stateless 2026-07-28 `tools/call` of `measure_area`.
+fn measure_area_request(client: &Client, url: &str) -> RequestBuilder {
+	let vertices = json!([
+		{ "latitude": 0, "longitude": 0 },
+		{ "latitude": 0, "longitude": 1 },
+		{ "latitude": 1, "longitude": 1 },
+	]);
+	let body = json!({
+		"jsonrpc": "2.0",
+		"id": 2,
+		"method": "tools/call",
+		"params": {
+			"_meta": modern_meta(),
+			"name": "measure_area",
+			"arguments": { "vertices": vertices },
+		},
+	});
+	client
+		.post(url)
+		.header("Accept", ACCEPT)
+		.header("Content-Type", "application/json")
+		.header("MCP-Protocol-Version", "2026-07-28")
+		.header("Mcp-Method", "tools/call")
+		.header("Mcp-Name", "measure_area")
 		.body(body.to_string())
 }
 
@@ -143,6 +177,52 @@ async fn modern_request_is_answered_without_a_session() {
 	assert!(body.contains(r#""resultType":"complete""#), "{body}");
 	assert!(body.contains("2026-07-28"), "{body}");
 	assert!(body.contains("location-mcp"), "{body}");
+}
+
+#[tokio::test]
+async fn a_stateless_tool_call_answers_unavailable_until_the_service_comes_up() {
+	let service_address = free_address();
+	let service = HttpLocationService::new(&HttpClientConfig {
+		base_url: format!("http://{service_address}")
+			.parse()
+			.expect("service URL"),
+		request_timeout: Duration::from_secs(5),
+	})
+	.expect("service client");
+	let server = start_server_with(Arc::new(service)).await;
+	let client = client();
+	let url = server.url("/mcp");
+
+	let down = within("tool call", measure_area_request(&client, &url).send())
+		.await
+		.expect("response");
+	assert_eq!(down.status(), StatusCode::OK);
+	assert!(down.headers().get("mcp-session-id").is_none());
+	let body = down.text().await.expect("body");
+	assert!(body.contains(r#""isError":true"#), "{body}");
+	assert!(body.contains(SERVICE_UNAVAILABLE), "{body}");
+	assert!(!body.contains(&service_address.to_string()), "{body}");
+
+	let listener = TcpListener::bind(service_address)
+		.await
+		.expect("bind the service address");
+	let stub = Router::new().route(
+		"/api/v1/geodesy/area",
+		post(|| async { axum::Json(json!({ "area": 1.5, "perimeter": 6.0 })) }),
+	);
+	tokio::spawn(async move { axum::serve(listener, stub).await });
+
+	let up = within("tool call", measure_area_request(&client, &url).send())
+		.await
+		.expect("response");
+	assert_eq!(up.status(), StatusCode::OK);
+	let body = up.text().await.expect("body");
+	assert!(
+		body.contains(r#""structuredContent":{"area":1.5,"perimeter":6.0}"#),
+		"{body}"
+	);
+	assert!(body.contains(r#""isError":false"#), "{body}");
+	assert!(body.contains(r#""resultType":"complete""#), "{body}");
 }
 
 #[tokio::test]
@@ -283,7 +363,7 @@ async fn health_answers_with_the_version() {
 async fn healthcheck_succeeds_while_the_server_is_up() {
 	let server = start_server().await;
 	let directory = tempfile::tempdir().expect("temporary directory");
-	let config = write_config(directory.path(), server.addr);
+	let config = write_config(directory.path(), server.addr, free_address());
 	let status = within(
 		"healthcheck",
 		Command::new(env!("CARGO_BIN_EXE_location-mcp"))
@@ -299,12 +379,8 @@ async fn healthcheck_succeeds_while_the_server_is_up() {
 
 #[tokio::test]
 async fn healthcheck_fails_when_nothing_listens() {
-	let free_address = {
-		let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-		listener.local_addr().expect("local address")
-	};
 	let directory = tempfile::tempdir().expect("temporary directory");
-	let config = write_config(directory.path(), free_address);
+	let config = write_config(directory.path(), free_address(), free_address());
 	let status = within(
 		"healthcheck",
 		Command::new(env!("CARGO_BIN_EXE_location-mcp"))
@@ -343,7 +419,7 @@ async fn bind_failure_names_the_address() {
 	let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
 	let address = occupied.local_addr().expect("local address");
 	let directory = tempfile::tempdir().expect("temporary directory");
-	let config = write_config(directory.path(), address);
+	let config = write_config(directory.path(), address, free_address());
 	let output = within(
 		"serve",
 		Command::new(env!("CARGO_BIN_EXE_location-mcp"))

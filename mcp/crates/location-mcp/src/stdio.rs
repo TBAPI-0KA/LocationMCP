@@ -1,5 +1,8 @@
 //! The stdio transport.
 
+use std::sync::Arc;
+
+use location_client::service::LocationService;
 use location_mcp_server::LocationMcpServer;
 use rmcp::{ServiceExt, service::ServerInitializeError, transport::stdio};
 use tokio_util::sync::CancellationToken;
@@ -8,9 +11,13 @@ use tokio_util::sync::CancellationToken;
 ///
 /// # Errors
 /// When the MCP session cannot start or ends abnormally.
-pub async fn serve(version: &str, shutdown: CancellationToken) -> anyhow::Result<()> {
+pub async fn serve(
+	version: &str,
+	service: &Arc<dyn LocationService>,
+	shutdown: CancellationToken,
+) -> anyhow::Result<()> {
 	tracing::info!(version, "serving MCP on stdio");
-	let running = match LocationMcpServer::new(version)
+	let running = match LocationMcpServer::new(version, service)
 		.serve_with_ct(stdio(), shutdown)
 		.await
 	{

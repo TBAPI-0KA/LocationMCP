@@ -120,3 +120,21 @@ fn a_result_ignores_members_it_does_not_know() {
 	});
 	assert_eq!(result.point, expected);
 }
+
+#[test]
+fn a_result_schema_offers_the_point_of_each_frame() {
+	let schema = crate::output_schema::<ConversionResult>();
+	assert_eq!(schema["required"], json!(["point"]));
+	assert_eq!(
+		schema["$defs"]["ConvertedPoint"]["anyOf"],
+		json!([
+			{ "$ref": "#/$defs/LlhPoint" },
+			{ "$ref": "#/$defs/EcefPoint" },
+			{ "$ref": "#/$defs/EnuPoint" },
+		])
+	);
+	assert_eq!(
+		schema["$defs"]["EnuPoint"]["required"],
+		json!(["east", "north", "up"])
+	);
+}

@@ -116,3 +116,29 @@ fn a_nearby_search_uses_the_service_parameter_names() {
 	assert_eq!(found.items[0].place.name, "Eiffel Tower");
 	assert_eq!(found.items[0].distance.to_bits(), 12.5_f64.to_bits());
 }
+
+#[test]
+fn a_place_schema_names_the_members_a_place_writes() {
+	let schema = crate::output_schema::<Place>();
+	assert_eq!(
+		schema["required"],
+		json!([
+			"id",
+			"name",
+			"latitude",
+			"longitude",
+			"height",
+			"tags",
+			"createdAt",
+			"updatedAt",
+		])
+	);
+	assert!(schema["properties"]["description"].is_object(), "{schema}");
+}
+
+#[test]
+fn a_page_schema_makes_the_cursor_optional() {
+	let schema = crate::output_schema::<PlaceList>();
+	assert_eq!(schema["required"], json!(["items"]));
+	assert!(schema["properties"]["nextCursor"].is_object(), "{schema}");
+}

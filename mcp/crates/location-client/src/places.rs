@@ -1,9 +1,10 @@
 //! Saved places, and the search for places near a point.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A saved place, as the service holds it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
 	/// A UUID, version 7.
@@ -53,7 +54,7 @@ pub struct PlacePatch {
 }
 
 /// A page of places in creation order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceList {
 	pub items: Vec<Place>,
@@ -72,14 +73,14 @@ pub struct NearbyQuery {
 }
 
 /// A place found near a point, with its geodesic distance in meters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NearbyPlace {
 	pub place: Place,
 	pub distance: f64,
 }
 
 /// The places found near a point, nearest first.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NearbyPlaceList {
 	pub items: Vec<NearbyPlace>,
 }

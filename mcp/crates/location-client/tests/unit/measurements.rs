@@ -67,6 +67,21 @@ fn a_distance_result_without_azimuths_writes_none() {
 }
 
 #[test]
+fn a_distance_result_schema_leaves_the_azimuths_optional() {
+	let schema = crate::output_schema::<DistanceResult>();
+	assert_eq!(schema["required"], json!(["distance", "method"]));
+	assert!(
+		schema["properties"]["initialAzimuth"].is_object(),
+		"{schema}"
+	);
+	assert!(schema["properties"]["finalAzimuth"].is_object(), "{schema}");
+	assert_eq!(
+		schema["$defs"]["DistanceMethod"]["enum"],
+		json!(["geodesic", "haversine", "chord"])
+	);
+}
+
+#[test]
 fn a_destination_round_trips_its_members() {
 	let request = DestinationRequest {
 		origin: PARIS,

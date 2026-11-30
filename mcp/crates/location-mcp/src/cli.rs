@@ -1,12 +1,19 @@
 //! Command line: a required `--config`, then `serve` or `healthcheck`.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
+use location_client::{
+	http::{HttpClientConfig, HttpLocationService},
+	service::LocationService,
+};
 use tokio::net::TcpListener;
 
-use crate::{config::Config, healthcheck, http, logging, shutdown, stdio, version};
+use crate::{
+	config::{Config, ServiceConfig},
+	healthcheck, http, logging, shutdown, stdio, version,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "location-mcp", about = "Location MCP server")]
@@ -64,18 +71,30 @@ impl Cli {
 			Command::Serve { transport } => {
 				logging::init(&config.log)?;
 				let version = version::of_running_executable();
+				let service = location_service(&config.service)?;
 				let shutdown = shutdown::on_signal()?;
 				match transport {
-					Transport::Stdio => stdio::serve(&version, shutdown).await,
+					Transport::Stdio => stdio::serve(&version, &service, shutdown).await,
 					Transport::Http => {
 						let listener = TcpListener::bind(config.http.bind)
 							.await
 							.with_context(|| format!("binding {}", config.http.bind))?;
-						let router = http::router(&config.http, &version, &shutdown);
+						let router = http::router(&config.http, &version, &service, &shutdown);
 						http::serve(listener, router, shutdown, &config.http).await
 					}
 				}
 			}
 		}
 	}
+}
+
+/// The client of the location service. Building it opens no connection, so the server starts and
+/// serves whether or not the service is up.
+fn location_service(config: &ServiceConfig) -> anyhow::Result<Arc<dyn LocationService>> {
+	let client = HttpLocationService::new(&HttpClientConfig {
+		base_url: config.url.clone(),
+		request_timeout: config.request_timeout(),
+	})
+	.context("building the location service client")?;
+	Ok(Arc::new(client))
 }

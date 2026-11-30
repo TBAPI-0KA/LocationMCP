@@ -15,6 +15,7 @@ eventsource-stream.workspace = true
 futures.workspace = true
 mockall = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["json", "query", "stream"] }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

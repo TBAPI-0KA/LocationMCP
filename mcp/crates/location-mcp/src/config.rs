@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use url::Url;
 
 /// Why the configuration could not be used; every message names the file and, where it applies, the key.
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +36,7 @@ pub enum ConfigError {
 pub struct Config {
 	pub http: HttpConfig,
 	pub log: LogConfig,
+	pub service: ServiceConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,6 +84,23 @@ pub enum LogFormat {
 	Json,
 }
 
+/// The location service the tools call.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConfig {
+	/// The service's root, such as `http://127.0.0.1:43260`; plain HTTP only.
+	pub url: Url,
+	/// Bound on each request to the service, from sending it to reading the reply.
+	pub request_timeout_ms: u64,
+}
+
+impl ServiceConfig {
+	#[must_use]
+	pub fn request_timeout(&self) -> Duration {
+		Duration::from_millis(self.request_timeout_ms)
+	}
+}
+
 impl Config {
 	/// Reads and validates the file at `path`.
 	///
@@ -123,6 +142,21 @@ impl Config {
 			return Err(ConfigError::Invalid {
 				path: path.to_owned(),
 				key: "http.receive_timeout_ms",
+				problem: "must be positive",
+			});
+		}
+		// The client speaks plain HTTP only: the service listens on loopback or the Compose network.
+		if config.service.url.scheme() != "http" {
+			return Err(ConfigError::Invalid {
+				path: path.to_owned(),
+				key: "service.url",
+				problem: "must be an http URL",
+			});
+		}
+		if config.service.request_timeout_ms == 0 {
+			return Err(ConfigError::Invalid {
+				path: path.to_owned(),
+				key: "service.request_timeout_ms",
 				problem: "must be positive",
 			});
 		}

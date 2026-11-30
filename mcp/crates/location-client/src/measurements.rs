@@ -1,11 +1,12 @@
 //! Geodesic measurements: distance, destination and area.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::coordinates::LlhPoint;
 
 /// How a distance is measured: on the ellipsoid, on the mean sphere, or as the straight chord.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum DistanceMethod {
 	#[default]
@@ -23,7 +24,7 @@ pub struct DistanceRequest {
 }
 
 /// The distance in meters, with the azimuths the method defines, in degrees clockwise from north.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DistanceResult {
 	pub distance: f64,
@@ -45,7 +46,7 @@ pub struct DestinationRequest {
 }
 
 /// The point reached, and the azimuth of the geodesic there.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DestinationResult {
 	pub point: LlhPoint,
@@ -59,7 +60,7 @@ pub struct AreaRequest {
 }
 
 /// The area in square meters and the perimeter in meters.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AreaResult {
 	pub area: f64,
 	pub perimeter: f64,

@@ -1,5 +1,6 @@
 //! Conversions between LLH, ECEF and ENU: one point at a time, or a batch as a job.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::coordinates::{EcefPoint, EnuPoint, Frame, LlhPoint};
@@ -45,7 +46,7 @@ pub struct BatchConversionRequest {
 }
 
 /// A converted point in the members of its frame; the reply names no frame, the members tell.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ConvertedPoint {
 	Llh(LlhPoint),
@@ -54,7 +55,7 @@ pub enum ConvertedPoint {
 }
 
 /// The reply to a single conversion.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ConversionResult {
 	pub point: ConvertedPoint,
 }

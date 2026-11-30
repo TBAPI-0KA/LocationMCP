@@ -4,7 +4,7 @@
 
 ## 2. Commit "Add MCP tools" — archives `add-mcp-tools`
 
-- [ ] 2.1 Implement `add-mcp-tools` and archive it
+- [x] 2.1 Implement `add-mcp-tools` and archive it
 
 ## 3. Commit "Add MCP resources and subscriptions" — archives `add-mcp-resources`
 

@@ -4,9 +4,11 @@ use std::{
 	future::Future,
 	net::SocketAddr,
 	path::{Path, PathBuf},
+	sync::Arc,
 	time::Duration,
 };
 
+use location_client::service::{LocationService, MockLocationService};
 use location_mcp::{config::HttpConfig, http};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
@@ -42,12 +44,17 @@ pub fn http_config(bind: SocketAddr) -> HttpConfig {
 	}
 }
 
+/// A server whose location service must not be called: the mock has no expectations.
 pub async fn start_server() -> RunningServer {
+	start_server_with(Arc::new(MockLocationService::new())).await
+}
+
+pub async fn start_server_with(service: Arc<dyn LocationService>) -> RunningServer {
 	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
 	let addr = listener.local_addr().expect("local address");
 	let config = http_config(addr);
 	let shutdown = CancellationToken::new();
-	let router = http::router(&config, VERSION, &shutdown);
+	let router = http::router(&config, VERSION, &service, &shutdown);
 	let token = shutdown.clone();
 	let task = tokio::spawn(async move { http::serve(listener, router, token, &config).await });
 	RunningServer {
@@ -57,8 +64,9 @@ pub async fn start_server() -> RunningServer {
 	}
 }
 
-/// A configuration file for the binary that binds, or is checked at, `bind`.
-pub fn write_config(directory: &Path, bind: SocketAddr) -> PathBuf {
+/// A configuration file for the binary that binds, or is checked at, `bind`, and calls the
+/// location service at `service`.
+pub fn write_config(directory: &Path, bind: SocketAddr, service: SocketAddr) -> PathBuf {
 	let path = directory.join("location-mcp.test.toml");
 	let text = format!(
 		r#"[http]
@@ -72,10 +80,20 @@ receive_timeout_ms = {RECEIVE_TIMEOUT_MS}
 [log]
 filter = "info,rmcp=warn"
 format = "text"
+
+[service]
+url = "http://{service}"
+request_timeout_ms = 5000
 "#
 	);
 	std::fs::write(&path, text).expect("write configuration");
 	path
+}
+
+/// An address nothing listens on, until a test binds it.
+pub fn free_address() -> SocketAddr {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+	listener.local_addr().expect("local address")
 }
 
 /// Fails the test instead of hanging it.

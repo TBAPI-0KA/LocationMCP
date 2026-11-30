@@ -24,6 +24,7 @@ To develop and test, additionally:
 - `openspec/`: the project spec, capability specs, changes in flight and the roadmap.
 - `docs/`: documentation beyond the README.
 - `compose.yaml`: the stack, at the repository root.
+- `.mcp.json`: the MCP servers Claude Code offers when started at the repository root.
 - `artifacts/`: build output (untracked). `deploy/`: the native MCP package (untracked).
 
 ## Running the stack
@@ -132,15 +133,38 @@ cd deploy
 ./location-mcp --config location-mcp.local.toml serve --transport http
 ```
 
-With `stdio` the server speaks MCP over stdin and stdout and logs to stderr. With `http` it serves Streamable HTTP at `http://127.0.0.1:43261/mcp`, the address in the configuration's `[http] bind` — the port of the stack's MCP container, so stop that container first. A third command, `healthcheck`, exits 0 when the HTTP transport answers `GET /health` at the configured address.
+With `stdio` the server speaks MCP over stdin and stdout and logs to stderr. With `http` it serves Streamable HTTP at `http://127.0.0.1:43261/mcp`, the address in the configuration's `[http] bind` — the port of the stack's MCP container, so stop that container first. A third command, `healthcheck`, exits 0 when the HTTP transport answers `GET /health` at the configured address. Either way the tools call the location service at `[service] url`, the stack's service on `http://127.0.0.1:43260`; the server starts without it, and its tools answer that the service is unavailable until it is up.
 
 From the image (built by `scripts/up.sh`, tagged `location-mcp`):
 
 ```bash
-docker run -i --rm location-mcp serve --transport stdio
+docker run -i --rm --network location-mcp_default location-mcp serve --transport stdio
 ```
 
-The image's entry point already passes `--config` with `config/location-mcp.docker.toml` baked in, so only the subcommand is given. Use `-i` and no `-t`: stdout carries the protocol.
+The image's entry point already passes `--config` with `config/location-mcp.docker.toml` baked in, so only the subcommand is given. Use `-i` and no `-t`: stdout carries the protocol. That configuration reaches the service by its Compose name, `location-service`, so the container joins the stack's network.
+
+## Using the server from Claude Code
+
+`.mcp.json` at the repository root declares two project servers:
+
+- `location`: Streamable HTTP at `http://127.0.0.1:43261/mcp`, the stack's MCP container. Available after `scripts/up.sh`.
+- `location-stdio`: the packaged binary, `deploy/location-mcp` with `deploy/location-mcp.local.toml`, launched by Claude Code over stdio. Available after `scripts/build.sh`; its tools call the stack's service on 127.0.0.1:43260, so the stack is up too.
+
+Relative paths in `.mcp.json` resolve against the directory Claude Code is launched from, so start it from the repository root:
+
+```bash
+scripts/build.sh
+scripts/up.sh
+claude
+```
+
+On the first start Claude Code asks whether to use the servers of the project's `.mcp.json`; approve them. `/mcp` lists both servers with their state and tools; `claude mcp list` shows their state from the shell. Then ask for something the tools do, for example:
+
+- "Convert latitude 48.8584, longitude 2.2945 to ECEF."
+- "How far is the Eiffel Tower from Big Ben, and in which direction?"
+- "Save the Eiffel Tower as a place tagged landmark, then list the places within 5 km of the Louvre."
+
+Claude Code negotiates protocol revision 2026-07-28 by default. To use 2025-11-25, with the initialize handshake and sessions, start it with `MCP_PROTOCOL_NEGOTIATION=legacy claude`; the tools answer the same. The variable belongs to Claude Code: the server reads no environment variables.
 
 ## Running from source
 
@@ -205,6 +229,13 @@ The MCP server's `[http]` section also sets two limits:
 - `max_body_bytes`: the largest request body, 1048576 (1 MiB); a larger one is answered with 413, whether it declares its length or arrives in chunks.
 - `receive_timeout_ms`: how long a client may take to send the headers of a request, 30000, and then as long again for its body. A body that stalls is answered with 408, and a connection that has not sent complete headers in time is closed, an idle one between requests included. Responses are never timed, so a stream stays open as long as it needs.
 
+The MCP server's `[service]` section names the location service its tools call:
+
+- `url`: the service's root, an `http` URL: `http://127.0.0.1:43260` locally, `http://location-service:43260` in Docker. Any other scheme stops the server at startup, naming the key.
+- `request_timeout_ms`: how long one request to the service may take, from sending it to reading the reply, 10000; it must be positive. A connection attempt gives up after 2 seconds.
+
+The server opens no connection to the service at startup, so it starts and serves whether or not the service is up. A tool called while the service cannot be reached, or does not answer in time, answers with `isError` and the sentence "The location service is unavailable. Try again shortly."; the next call after the service comes up succeeds.
+
 ## Tests
 
 ```bash
@@ -221,7 +252,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: both protocol eras in-process, HTTP transport, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools in both protocol eras in-process, with a snapshot of the tool listing, HTTP transport, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -242,7 +273,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The tool listing's insta snapshot is `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`. When the listing changes, its test fails and writes the new listing next to it as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

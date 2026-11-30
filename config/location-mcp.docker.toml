@@ -19,3 +19,8 @@ receive_timeout_ms = 30000
 [log]
 filter = "info,rmcp=warn"
 format = "json"
+
+[service]
+# The location service by its Compose service name.
+url = "http://location-service:43260"
+request_timeout_ms = 10000

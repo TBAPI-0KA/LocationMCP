@@ -16,5 +16,5 @@ The tools are what a model reaches the location service through. With the client
 - New capability: `mcp-tools`. `mcp-runtime` gains discovery caching and the location service connection; `dev-environment` gains the Claude Code project configuration.
 - Both MCP configuration files gain the `[service]` section; a configuration without it is rejected.
 - The handler's constructor changes, so the tests of stage 1 that build it are updated.
-- New dependencies: `async-trait`, `insta`, `schemars` (through rmcp); the client crate's `mocks` feature in dev-dependencies.
+- New dependencies: `insta`, `schemars` (through rmcp), `serde_path_to_error`, and `url` for reading the service URL; the client crate's `mocks` feature in dev-dependencies.
 - A snapshot of the tool listing pins the surface.
