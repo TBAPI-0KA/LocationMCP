@@ -1,10 +1,12 @@
 import type { RouteConfig, RouteHandler } from "@hono/zod-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
+import {
+	PROBLEM_CONTENT_TYPE,
+	problemDetailsSchema,
+} from "@location-mcp/contracts";
 import { HTTPException } from "hono/http-exception";
 import type { App } from "../app.ts";
 import type { Cradle } from "../container.ts";
-import type { ProblemDetails } from "../problem.ts";
-import { PROBLEM_CONTENT_TYPE } from "../problem.ts";
 
 interface Health {
 	status: "ok";
@@ -25,13 +27,6 @@ const healthSchema: z.ZodType<Health> = z.object({
 });
 
 const readySchema: z.ZodType<Ready> = z.object({ status: z.literal("ready") });
-
-const problemSchema: z.ZodType<ProblemDetails> = z.object({
-	type: z.string(),
-	title: z.string(),
-	status: z.number().int(),
-	detail: z.string().optional(),
-});
 
 const liveRoute: ReturnType<typeof createRoute> = createRoute({
 	method: "get",
@@ -54,7 +49,7 @@ const readyRoute: ReturnType<typeof createRoute> = createRoute({
 		},
 		503: {
 			description: "The database does not answer.",
-			content: { [PROBLEM_CONTENT_TYPE]: { schema: problemSchema } },
+			content: { [PROBLEM_CONTENT_TYPE]: { schema: problemDetailsSchema } },
 		},
 	},
 });

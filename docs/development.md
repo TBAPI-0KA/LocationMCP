@@ -17,7 +17,7 @@ To develop and test, additionally:
 
 ## Repository layout
 
-- `service/`: Bun workspace with the location service (`apps/location-service`).
+- `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`).
 - `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate and the `location-mcp-server` library crate.
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
@@ -68,6 +68,45 @@ scripts/down.sh --purge
 ```
 
 `down.sh` removes the containers and the network and keeps the database volume. `--purge` also removes the volume, so the next `up.sh` starts with an empty database.
+
+## The API reference
+
+`http://127.0.0.1:43260/docs` is the Scalar API reference for the service, rendered from the OpenAPI document that `GET /api/v1/openapi.json` serves; open it in a browser to browse the endpoints and try them. The page loads its browser bundle from jsDelivr, pinned to one version, so only this page needs internet access; telemetry and the request proxy are off, and "try it" requests go from the browser straight to the service.
+
+## The REST API
+
+The service answers under `http://127.0.0.1:43260/api/v1`. Errors are RFC 9457 problem details (`application/problem+json`); a request that fails validation gets a 400 listing every invalid field, each with a JSON Pointer into the body (`pointer`) or the name of a query or path parameter (`parameter`).
+
+- `POST /api/v1/conversions`: one point between `llh`, `ecef` and `enu`; `origin` is required when either frame is `enu`.
+- `POST /api/v1/geodesy/distance`: `geodesic` (default), `haversine` or `chord`, with azimuths where defined.
+- `POST /api/v1/geodesy/destination` and `POST /api/v1/geodesy/area`.
+- `GET /api/v1/places` (pages of up to `limit` places; pass the returned `nextCursor` as `cursor` for the next page) and `POST /api/v1/places`; `GET`, `PATCH` and `DELETE /api/v1/places/{id}`. Names are unique regardless of case.
+- `GET /api/v1/places/nearby?latitude=…&longitude=…&radius=…`: places within `radius` meters, nearest first, each with its geodesic distance.
+- `POST /api/v1/conversions/batch`: up to `[jobs] max_points` points of one frame as a job. It answers 202 with the job and `Location: /api/v1/jobs/{id}`; the request is validated like a single conversion, each invalid field with its pointer (`#/points/3/latitude`).
+- `GET /api/v1/jobs/{id}`: the job's `status` (`queued`, `running`, `completed`, `failed` or `cancelled`) and its progress, `processed` of `total` points; a failed job carries an `error`.
+- `GET /api/v1/jobs/{id}/result`: the converted points in input order, only once the job is completed; before that it answers 409 `job-not-completed` with the job's `jobStatus`.
+- `DELETE /api/v1/jobs/{id}`: cancels a queued or running job and answers it; repeating the request answers 200 again. A completed or failed job answers 409 `job-finished` with its `jobStatus`.
+- `GET /api/v1/events`: server-sent events, one per change. `place.created`, `place.updated` and `place.deleted` carry the place, a deletion the place as it was; `job.progress`, `job.completed`, `job.failed` and `job.cancelled` carry the job as `GET /api/v1/jobs/{id}` answers it. Event ids are integers that keep increasing, across restarts too. A client that reconnects with `Last-Event-ID` gets the events it missed from the latest 1000; when they cannot continue from that id, the stream starts with a `reset` event, and the client resynchronizes over REST. A `: heartbeat` comment comes at once and then at half `idle_timeout_ms`. A client that falls more than 1000 events behind is disconnected.
+- `GET /api/v1/openapi.json`: the OpenAPI 3.1 document, generated from the request and response schemas.
+
+```bash
+curl -X POST http://127.0.0.1:43260/api/v1/conversions -H 'Content-Type: application/json' \
+  -d '{"from":"llh","to":"ecef","point":{"latitude":48.8584,"longitude":2.2945}}'
+curl -X POST http://127.0.0.1:43260/api/v1/geodesy/distance -H 'Content-Type: application/json' \
+  -d '{"from":{"latitude":48.8584,"longitude":2.2945},"to":{"latitude":51.5007,"longitude":-0.1246}}'
+curl -i -X POST http://127.0.0.1:43260/api/v1/conversions/batch -H 'Content-Type: application/json' \
+  -d '{"from":"llh","to":"ecef","points":[{"latitude":48.8584,"longitude":2.2945},{"latitude":51.5007,"longitude":-0.1246}]}'
+curl http://127.0.0.1:43260/api/v1/jobs/<id>
+curl http://127.0.0.1:43260/api/v1/jobs/<id>/result
+curl http://127.0.0.1:43260/api/v1/openapi.json
+```
+
+Follow the event stream in one shell while creating places or running a batch in another; `-N` turns off curl's buffering, so each event shows as it arrives. After a disconnect, pass the id of the last event received to resume after it:
+
+```bash
+curl -N http://127.0.0.1:43260/api/v1/events
+curl -N -H 'Last-Event-ID: <id>' http://127.0.0.1:43260/api/v1/events
+```
 
 ## The MCP server for stdio hosts
 
@@ -122,6 +161,8 @@ bun run --cwd apps/location-service start --config ../../../config/location-serv
 
 The relative config path resolves against `service/apps/location-service`, where `bun run --cwd` runs the script. The service reports version `dev`, because there is no `VERSION` file next to `src/main.ts`. Stop it with Ctrl+C.
 
+The service needs its database to start: before it listens, it connects and applies the pending migrations, each in its own transaction. When the database is unreachable or a migration fails, it logs the error and exits with status 1. In the stack, Compose starts the service only once PostgreSQL is healthy.
+
 The MCP server, with cargo:
 
 ```bash
@@ -144,6 +185,20 @@ Configuration lives in `config/<app>.<environment>.toml`:
 | `test`      | Service integration tests, against the `location_test` database.             | `location-service.test.toml`                               |
 
 Each app takes its file with `--config <path>`. The option is required and has no default; a missing or invalid file stops the app at startup with a message. There are no environment variables, and the service ignores `.env` files (`service/bunfig.toml`). The one exception is the official PostgreSQL image, which can be configured only through environment variables; they are set inline in `compose.yaml`, with credentials valid for this local stack only.
+
+The service's `[http]` section also sets two limits:
+
+- `max_body_bytes`: the largest request body; a larger one is answered with 413 problem details, whether it declares its length or arrives in chunks. Bun's own limit is lifted so that this one answers.
+- `idle_timeout_ms`: how long an idle connection is kept, a multiple of 1000 from 1000 to 255000 (Bun takes whole seconds up to 255). Bun applies it to a connection after its first request and checks every 4 seconds, so a connection closes up to 4 seconds late; a connection that never sends a byte is closed after about 12 seconds whatever the setting. The event stream turns it off for its own connection, because Bun does not count the stream's writes as activity, and back on once the stream ends.
+
+The service's `[jobs]` section sets how batch conversions run:
+
+- `max_points`: the most points one batch may carry; 10000 locally and in Docker, so that a full LLH batch stays under the 1 MiB body limit.
+- `concurrency`: how many jobs run at once, 2; the others wait as `queued`.
+- `point_delay_ms`: an artificial delay before each point, 20, so that the progress of a job can be watched; a 500-point batch takes about ten seconds. 0 turns it off.
+- `progress_interval_ms`: how often, at least, the progress of a running job is stored, 500.
+
+Jobs that were running when the service stopped become `failed` with the error `interrupted` at the next startup; queued ones resume.
 
 The MCP server's `[http]` section also sets two limits:
 
@@ -184,7 +239,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 
 Where tests live:
 
-- Service: `service/apps/location-service/test/unit/` and `test/integration/`, with shared helpers in `test/support.ts`. From `service/`, `bun run test:unit` and `bun run test:integration` run each directory, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
+- Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
 - MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 

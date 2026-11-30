@@ -76,6 +76,96 @@ describe("configuration validation", () => {
 	});
 });
 
+describe("http limits", () => {
+	function withHttp(overrides: object): unknown {
+		return { ...BASE_CONFIG, http: { ...BASE_CONFIG.http, ...overrides } };
+	}
+
+	test("accepts whole seconds from 1 to 255 as the idle timeout", () => {
+		for (const value of [1000, 30000, 255000]) {
+			expect(
+				validateConfig(withHttp({ idle_timeout_ms: value })).http
+					.idle_timeout_ms,
+			).toBe(value);
+		}
+	});
+
+	test("rejects an idle timeout that is not a multiple of 1000 or out of range", () => {
+		for (const value of [1500, 300000, 256000, 0, 500, -1000, 30000.5]) {
+			expect(
+				messageOf(() => validateConfig(withHttp({ idle_timeout_ms: value }))),
+			).toContain("http.idle_timeout_ms");
+		}
+	});
+
+	test("rejects a body limit that is not a positive integer", () => {
+		for (const value of [0, -1, 1.5, "1048576"]) {
+			expect(
+				messageOf(() => validateConfig(withHttp({ max_body_bytes: value }))),
+			).toContain("http.max_body_bytes");
+		}
+	});
+
+	test("requires both keys", () => {
+		const http: Record<string, unknown> = { ...BASE_CONFIG.http };
+		Reflect.deleteProperty(http, "max_body_bytes");
+		Reflect.deleteProperty(http, "idle_timeout_ms");
+		const message: string = messageOf(() =>
+			validateConfig({ ...BASE_CONFIG, http }),
+		);
+		expect(message).toContain("http.max_body_bytes");
+		expect(message).toContain("http.idle_timeout_ms");
+	});
+});
+
+describe("jobs limits", () => {
+	function withJobs(overrides: object): unknown {
+		return { ...BASE_CONFIG, jobs: { ...BASE_CONFIG.jobs, ...overrides } };
+	}
+
+	test("accepts a zero point delay", () => {
+		expect(
+			validateConfig(withJobs({ point_delay_ms: 0 })).jobs.point_delay_ms,
+		).toBe(0);
+	});
+
+	test("rejects counts and an interval that are not positive integers", () => {
+		for (const key of ["max_points", "concurrency", "progress_interval_ms"]) {
+			for (const value of [0, -1, 1.5, "2"]) {
+				expect(
+					messageOf(() => validateConfig(withJobs({ [key]: value }))),
+				).toContain(`jobs.${key}`);
+			}
+		}
+	});
+
+	test("rejects a point delay that is negative or fractional", () => {
+		for (const value of [-1, 0.5, "20"]) {
+			expect(
+				messageOf(() => validateConfig(withJobs({ point_delay_ms: value }))),
+			).toContain("jobs.point_delay_ms");
+		}
+	});
+
+	test("requires the section and every key", () => {
+		expect(
+			messageOf(() =>
+				validateConfig({
+					http: BASE_CONFIG.http,
+					database: BASE_CONFIG.database,
+					log: BASE_CONFIG.log,
+				}),
+			),
+		).toContain("jobs");
+		const message: string = messageOf(() =>
+			validateConfig({ ...BASE_CONFIG, jobs: { max_points: 10 } }),
+		);
+		expect(message).toContain("jobs.concurrency");
+		expect(message).toContain("jobs.point_delay_ms");
+		expect(message).toContain("jobs.progress_interval_ms");
+	});
+});
+
 describe("--config argument", () => {
 	test("returns the path", () => {
 		expect(parseConfigPath(["--config", "a.toml"])).toBe("a.toml");

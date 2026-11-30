@@ -1,7 +1,12 @@
 import { DataSource } from "typeorm";
 import type { DatabaseConfig } from "./config.ts";
 import type { Cradle } from "./container.ts";
+import { jobEntity } from "./entities/job.ts";
+import { placeEntity } from "./entities/place.ts";
+import { CreatePlaces1795996800000 } from "./migrations/1795996800000-create-places.ts";
+import { CreateJobs1796000400000 } from "./migrations/1796000400000-create-jobs.ts";
 
+/** Entities and migrations are listed here: the service ships as one bundle, where globs find nothing. */
 export function createDataSource(config: DatabaseConfig): DataSource {
 	return new DataSource({
 		type: "postgres",
@@ -12,7 +17,16 @@ export function createDataSource(config: DatabaseConfig): DataSource {
 		password: config.password,
 		connectTimeoutMS: config.connect_timeout_ms,
 		synchronize: false,
+		entities: [placeEntity, jobEntity],
+		migrations: [CreatePlaces1795996800000, CreateJobs1796000400000],
+		migrationsTransactionMode: "each",
 	});
+}
+
+/** Connects and applies the pending migrations, each in its own transaction. */
+export async function migrateDatabase(dataSource: DataSource): Promise<void> {
+	await dataSource.initialize();
+	await dataSource.runMigrations();
 }
 
 export interface IDatabaseProbe {
@@ -20,11 +34,10 @@ export interface IDatabaseProbe {
 	check(): Promise<void>;
 }
 
-/** Connects lazily, so the service can start and report readiness while the database is still down. */
+/** Queries through the data source that startup connected. */
 export class DatabaseProbe implements IDatabaseProbe {
 	private readonly dataSource: DataSource;
 	private readonly timeoutMs: number;
-	private initialization: Promise<DataSource> | undefined;
 
 	public constructor({ dataSource, config }: Cradle) {
 		this.dataSource = dataSource;
@@ -45,19 +58,9 @@ export class DatabaseProbe implements IDatabaseProbe {
 			},
 		);
 		try {
-			await Promise.race([this.query(), timeout]);
+			await Promise.race([this.dataSource.query("SELECT 1"), timeout]);
 		} finally {
 			clearTimeout(timer);
 		}
-	}
-
-	private async query(): Promise<void> {
-		if (!this.dataSource.isInitialized) {
-			this.initialization ??= this.dataSource.initialize().finally((): void => {
-				this.initialization = undefined;
-			});
-			await this.initialization;
-		}
-		await this.dataSource.query("SELECT 1");
 	}
 }

@@ -3,15 +3,22 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"start": "bun run src/main.ts"
+		"start": "bun run src/main.ts",
+		"check:types": "tsc --noEmit -p ."
 	},
 	"dependencies": {
 		"@hono/zod-openapi": "catalog:",
+		"@location-mcp/contracts": "workspace:*",
+		"@location-mcp/geodesy": "workspace:*",
+		"@scalar/hono-api-reference": "catalog:",
 		"awilix": "catalog:",
 		"hono": "catalog:",
 		"pg": "catalog:",
 		"pino": "catalog:",
 		"typeorm": "catalog:",
 		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@scalar/openapi-parser": "catalog:"
 	}
 }
