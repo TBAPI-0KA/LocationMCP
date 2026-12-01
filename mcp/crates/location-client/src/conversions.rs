@@ -23,6 +23,33 @@ pub enum SourcePoints {
 	Enu(Vec<EnuPoint>),
 }
 
+impl SourcePoints {
+	/// The frame of the points.
+	#[must_use]
+	pub fn frame(&self) -> Frame {
+		match self {
+			Self::Llh(_) => Frame::Llh,
+			Self::Ecef(_) => Frame::Ecef,
+			Self::Enu(_) => Frame::Enu,
+		}
+	}
+
+	/// How many points there are.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		match self {
+			Self::Llh(points) => points.len(),
+			Self::Ecef(points) => points.len(),
+			Self::Enu(points) => points.len(),
+		}
+	}
+
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+}
+
 /// `POST /api/v1/conversions`: one point into the frame `to`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConversionRequest {

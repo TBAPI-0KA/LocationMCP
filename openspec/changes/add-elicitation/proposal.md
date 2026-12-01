@@ -4,7 +4,7 @@ Two calls cannot proceed without the user: a conversion to or from ENU that lack
 
 ## What Changes
 
-- `convert_coordinates`, `convert_points` and `convert_file` ask for the ENU origin when `from` or `to` is `enu` and `origin` is absent. A batch asks before it reads the file or creates the job.
+- `convert_coordinates`, `convert_points` and `convert_file` ask for the ENU origin when `from` or `to` is `enu` and `origin` is absent. A batch asks before it creates the job, and before it reads the file when the call names `enu`; when only the file's columns reveal ENU, right after parsing it.
 - `delete_place` asks for confirmation before deleting. A refusal is a normal result with `deleted: false`; the output schema gains `deleted`.
 - 2026-07-28 clients that declare elicitation get an `input_required` result with a sealed `requestState`; earlier revisions get an `elicitation/create` request during the call. Clients without elicitation keep the earlier behavior: the origin error, and deletion without a question.
 - `requestState` is sealed with rmcp's `RequestStateCodec` (HMAC-SHA256), bound to the tool and its arguments and valid for 10 minutes. The optional `[request_state]` section of the configuration supplies the key; without it the key is generated per process.

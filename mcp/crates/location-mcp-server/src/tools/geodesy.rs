@@ -3,7 +3,7 @@
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use location_client::{
-	conversions::{ConversionRequest, ConversionResult, SourcePoint},
+	conversions::{ConversionRequest, ConversionResult, SourcePoint, SourcePoints},
 	coordinates::{EcefPoint, EnuPoint, Frame, LlhPoint},
 	measurements::{
 		AreaRequest, AreaResult, DestinationRequest, DestinationResult, DistanceMethod,
@@ -15,7 +15,10 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{
 	Deserialize,
-	de::value::{Error as ValueError, MapDeserializer},
+	de::{
+		DeserializeOwned,
+		value::{Error as ValueError, MapDeserializer},
+	},
 };
 
 use super::{
@@ -82,7 +85,7 @@ const MEASURE_AREA: Definition = Definition {
 /// An LLH point on the WGS 84 datum.
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Llh {
+pub(super) struct Llh {
 	/// Geodetic latitude in degrees, in [-90, 90].
 	#[schemars(range(min = -90, max = 90))]
 	latitude: f64,
@@ -157,7 +160,7 @@ impl From<Enu> for EnuPoint {
 /// them against that frame. Its schema offers the shape of each frame.
 #[derive(Debug, Deserialize)]
 #[serde(transparent)]
-struct PointMembers(BTreeMap<String, f64>);
+pub(super) struct PointMembers(BTreeMap<String, f64>);
 
 impl JsonSchema for PointMembers {
 	fn schema_name() -> Cow<'static, str> {
@@ -257,33 +260,69 @@ fn conversion_request(
 		point,
 		origin,
 	} = arguments;
-	let members = MapDeserializer::<_, ValueError>::new(point.0.into_iter());
-	let (point, expected) = match from {
-		Frame::Llh => (
-			Llh::deserialize(members).map(|point| SourcePoint::Llh(point.into())),
-			"`llh` has the members latitude, longitude and, optionally, height",
-		),
-		Frame::Ecef => (
-			Ecef::deserialize(members).map(|point| SourcePoint::Ecef(point.into())),
-			"`ecef` has the members x, y and z",
-		),
-		Frame::Enu => (
-			Enu::deserialize(members).map(|point| SourcePoint::Enu(point.into())),
-			"`enu` has the members east, north and up",
-		),
-	};
-	let point = point.map_err(|_| ToolFailure::new(format!("point: a point in {expected}.")))?;
-	if origin.is_none() && (from == Frame::Enu || to == Frame::Enu) {
+	let point = match from {
+		Frame::Llh => read_point::<Llh, _>(point).map(SourcePoint::Llh),
+		Frame::Ecef => read_point::<Ecef, _>(point).map(SourcePoint::Ecef),
+		Frame::Enu => read_point::<Enu, _>(point).map(SourcePoint::Enu),
+	}
+	.ok_or_else(|| ToolFailure::new(format!("point: a point in {}.", members_of(from))))?;
+	let origin = checked_origin(Some(from), to, origin)?;
+	Ok(ConversionRequest { point, to, origin })
+}
+
+/// `points` in the members of `from`, all of that frame; a failure names the first point that has
+/// other members.
+pub(super) fn source_points(
+	from: Frame,
+	points: Vec<PointMembers>,
+) -> Result<SourcePoints, ToolFailure> {
+	fn read_all<T: DeserializeOwned, P: From<T>>(
+		points: Vec<PointMembers>,
+	) -> Result<Vec<P>, usize> {
+		points
+			.into_iter()
+			.enumerate()
+			.map(|(index, members)| read_point::<T, P>(members).ok_or(index))
+			.collect()
+	}
+	match from {
+		Frame::Llh => read_all::<Llh, _>(points).map(SourcePoints::Llh),
+		Frame::Ecef => read_all::<Ecef, _>(points).map(SourcePoints::Ecef),
+		Frame::Enu => read_all::<Enu, _>(points).map(SourcePoints::Enu),
+	}
+	.map_err(|index| ToolFailure::new(format!("points[{index}]: a point in {}.", members_of(from))))
+}
+
+/// The origin of a conversion from `from`, when it is known, to `to`: required when either frame
+/// is ENU.
+pub(super) fn checked_origin(
+	from: Option<Frame>,
+	to: Frame,
+	origin: Option<Llh>,
+) -> Result<Option<LlhPoint>, ToolFailure> {
+	if origin.is_none() && (from == Some(Frame::Enu) || to == Frame::Enu) {
 		return Err(ToolFailure::new(
 			"origin: required when `from` or `to` is `enu`, as the LLH point at the origin of the \
 			 local tangent plane.",
 		));
 	}
-	Ok(ConversionRequest {
-		point,
-		to,
-		origin: origin.map(LlhPoint::from),
-	})
+	Ok(origin.map(LlhPoint::from))
+}
+
+/// `members` as a point of the frame `T`, when they are exactly that frame's members.
+fn read_point<T: DeserializeOwned, P: From<T>>(members: PointMembers) -> Option<P> {
+	T::deserialize(MapDeserializer::<_, ValueError>::new(members.0.into_iter()))
+		.ok()
+		.map(P::from)
+}
+
+/// The members a point of `frame` has, as a failure names them.
+fn members_of(frame: Frame) -> &'static str {
+	match frame {
+		Frame::Llh => "`llh` has the members latitude, longitude and, optionally, height",
+		Frame::Ecef => "`ecef` has the members x, y and z",
+		Frame::Enu => "`enu` has the members east, north and up",
+	}
 }
 
 /// `measure_distance`: the distance by the method, `geodesic` unless the arguments name another.

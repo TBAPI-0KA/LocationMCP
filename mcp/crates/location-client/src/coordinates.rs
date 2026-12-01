@@ -1,5 +1,7 @@
 //! Frames and points on WGS 84: angles in degrees, lengths in meters.
 
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +12,17 @@ pub enum Frame {
 	Llh,
 	Ecef,
 	Enu,
+}
+
+/// The frame's name as the service writes it: `llh`, `ecef` or `enu`.
+impl fmt::Display for Frame {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		formatter.write_str(match self {
+			Self::Llh => "llh",
+			Self::Ecef => "ecef",
+			Self::Enu => "enu",
+		})
+	}
 }
 
 /// Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.

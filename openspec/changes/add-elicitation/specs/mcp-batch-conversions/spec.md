@@ -2,7 +2,7 @@
 
 ### Requirement: ENU origin for batches
 
-`convert_points` and `convert_file` SHALL require `origin`, an LLH point, when `from` or `to` is `enu`. A call without it SHALL ask the client for the origin as the `mcp-elicitation` requirements describe, before reading any file or creating any job, and continue with the answer; a task SHALL be created only after the answer is in. It SHALL answer with an `isError` result naming `origin`, before reading any file or creating any job, when the client does not support elicitation or the user declines, cancels or answers with an invalid point.
+`convert_points` and `convert_file` SHALL require `origin`, an LLH point, when either frame is `enu`, the file's included. A call without it SHALL ask as `mcp-elicitation` describes and go on with the answer, or answer with an `isError` result naming `origin` when the client lacks elicitation or the user declines, cancels or gives an invalid point; before any job or task exists, and before reading the file when the call names `enu`, else right after parsing it.
 
 #### Scenario: Origin given
 
@@ -14,10 +14,15 @@
 - **WHEN** a client without elicitation calls `convert_points` with `to` `enu` and no `origin`
 - **THEN** the result is an `isError` result naming `origin`, and no job is created
 
+#### Scenario: ENU frame named without origin
+
+- **WHEN** a client without elicitation calls `convert_file` with `from` `enu`, `to` `llh` and no `origin`
+- **THEN** the result is an `isError` result naming `origin`, and the file is not read
+
 #### Scenario: ENU file without origin
 
-- **WHEN** a client without elicitation calls `convert_file` for a CSV file with `east`, `north` and `up` columns, `to` `llh` and no `origin`
-- **THEN** the result is an `isError` result naming `origin`, the file has not been read and no job exists
+- **WHEN** a client without elicitation calls `convert_file` without `from` for a CSV file with `east`, `north` and `up` columns, `to` `llh` and no `origin`
+- **THEN** the result is an `isError` result naming `origin`, and no job exists
 
 #### Scenario: Origin missing, user answers
 
@@ -27,7 +32,7 @@
 #### Scenario: Origin missing, user declines
 
 - **WHEN** the user declines or cancels the question for the origin
-- **THEN** the result is an `isError` result naming `origin`, the file has not been read and no job exists
+- **THEN** the result is an `isError` result naming `origin`, and no job exists
 
 #### Scenario: Task only after the answer
 

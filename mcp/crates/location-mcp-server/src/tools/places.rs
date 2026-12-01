@@ -283,6 +283,7 @@ pub async fn update_place(
 		let subject = Subject {
 			id: Some(&id),
 			name: patch.name.as_deref(),
+			..Subject::default()
 		};
 		ToolFailure::service(&error, subject)
 	})

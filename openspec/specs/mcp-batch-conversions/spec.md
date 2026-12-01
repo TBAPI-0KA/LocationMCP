@@ -1,8 +1,9 @@
-## Purpose
+# mcp-batch-conversions Specification
 
+## Purpose
 Batch coordinate conversion through MCP: tools that convert many points, given in the call or in a CSV or GeoJSON file from an allowlisted directory, as service jobs that a client follows as a task or as one call with progress, and the samples to try them with.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Batch conversion tools
 
@@ -28,19 +29,29 @@ The server SHALL offer the tools `convert_points` and `convert_file`, closed-wor
 - **WHEN** a client calls `convert_points` with an empty `points` list
 - **THEN** the call is rejected as invalid arguments and no job is created
 
+#### Scenario: Invalid point in a file
+
+- **WHEN** the service rejects the latitude of the point on line 7 of the CSV file a client converts with `convert_file`
+- **THEN** the result is an `isError` result naming `path`, line 7 and `latitude`, as the file's own errors name a line
+
 ### Requirement: ENU origin for batches
 
-`convert_points` and `convert_file` SHALL require `origin`, an LLH point, when `from` or `to` is `enu`, and SHALL answer a call without it with an `isError` result naming `origin`, before reading any file or creating any job.
+`convert_points` and `convert_file` SHALL require `origin`, an LLH point, when either frame is `enu`, the file's frame included, and SHALL answer a call without it with an `isError` result naming `origin` before any job is created: before reading the file when the call names `enu` in `from` or `to`, and right after parsing it when only the file's columns reveal `enu`.
 
 #### Scenario: ENU target without origin
 
 - **WHEN** a client calls `convert_points` with `to` `enu` and no `origin`
 - **THEN** the result is an `isError` result naming `origin`, and no job is created
 
+#### Scenario: ENU frame named without origin
+
+- **WHEN** a client calls `convert_file` with `from` `enu`, `to` `llh` and no `origin`
+- **THEN** the result is an `isError` result naming `origin`, and the file is not read
+
 #### Scenario: ENU file without origin
 
-- **WHEN** a client calls `convert_file` for a CSV file with `east`, `north` and `up` columns, `to` `llh` and no `origin`
-- **THEN** the result is an `isError` result naming `origin`, and the file is not read
+- **WHEN** a client calls `convert_file` without `from` for a CSV file with `east`, `north` and `up` columns, `to` `llh` and no `origin`
+- **THEN** the result is an `isError` result naming `origin`, and no job is created
 
 #### Scenario: Origin given
 
@@ -274,7 +285,7 @@ When a batch call is not a task, the server SHALL answer it when the job ends, a
 
 ### Requirement: Cancelling a synchronous call
 
-When the client cancels a synchronous batch call, by `notifications/cancelled` on stdio or by closing the HTTP response stream, the server SHALL cancel the job in the service and stop following it.
+When the client cancels a synchronous batch call, by `notifications/cancelled` on stdio or by closing the HTTP response stream, the server SHALL cancel the job in the service and stop following it, also while a progress notification waits for a client that stopped reading. When the call ends because the service fails while the job runs, the server SHALL cancel the job as well.
 
 #### Scenario: Cancelled call
 
@@ -285,6 +296,16 @@ When the client cancels a synchronous batch call, by `notifications/cancelled` o
 
 - **WHEN** the client's cancellation arrives after the job completed
 - **THEN** the job stays `completed`
+
+#### Scenario: Progress not taken
+
+- **WHEN** a client stops reading progress notifications and then cancels the call
+- **THEN** the job in the service is cancelled
+
+#### Scenario: Service failure
+
+- **WHEN** reading the job fails while it runs, other than by the service being unreachable
+- **THEN** the call ends with an `isError` result and the job in the service is cancelled
 
 ### Requirement: Batch configuration
 

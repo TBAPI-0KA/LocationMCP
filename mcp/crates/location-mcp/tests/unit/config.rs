@@ -1,4 +1,7 @@
-use std::{path::Path, time::Duration};
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 use location_mcp::config::{Config, ConfigError, LogFormat};
 
@@ -18,6 +21,14 @@ format = "json"
 [service]
 url = "http://127.0.0.1:43260"
 request_timeout_ms = 10000
+
+[files]
+roots = ["../samples", "/srv/coordinates"]
+max_bytes = 4194304
+max_points = 10000
+
+[tasks]
+poll_interval_ms = 1000
 "#;
 
 fn parse(text: &str) -> Result<Config, ConfigError> {
@@ -37,6 +48,9 @@ fn parses_a_valid_file() {
 	assert_eq!(config.log.format, LogFormat::Json);
 	assert_eq!(config.service.url.as_str(), "http://127.0.0.1:43260/");
 	assert_eq!(config.service.request_timeout(), Duration::from_secs(10));
+	assert_eq!(config.files.max_bytes, 4_194_304);
+	assert_eq!(config.files.max_points, 10_000);
+	assert_eq!(config.tasks.poll_interval(), Duration::from_secs(1));
 }
 
 #[test]
@@ -131,4 +145,72 @@ fn rejects_unusable_request_limits_naming_the_key() {
 		let message = parse(&text).unwrap_err().to_string();
 		assert!(message.contains(key), "{message}");
 	}
+}
+
+#[test]
+fn relative_roots_resolve_against_the_files_directory() {
+	let config = Config::parse(VALID, Path::new("config/location-mcp.local.toml"))
+		.expect("valid configuration");
+	assert_eq!(
+		config.files.roots,
+		[
+			Path::new("config").join("../samples"),
+			PathBuf::from("/srv/coordinates"),
+		]
+	);
+}
+
+#[test]
+fn a_file_without_a_directory_keeps_its_roots_relative_to_the_working_directory() {
+	let config = parse(VALID).expect("valid configuration");
+	assert_eq!(config.files.roots[0], Path::new("../samples"));
+}
+
+#[test]
+fn rejects_a_missing_files_or_tasks_section_naming_it() {
+	for (section, next) in [("[files]", "[tasks]"), ("[tasks]", "")] {
+		let start = VALID.find(section).unwrap();
+		let end = if next.is_empty() {
+			VALID.len()
+		} else {
+			VALID.find(next).unwrap()
+		};
+		let text = format!("{}{}", &VALID[..start], &VALID[end..]);
+		let message = parse(&text).unwrap_err().to_string();
+		assert!(
+			message.contains(&section[1..section.len() - 1]),
+			"{message}"
+		);
+	}
+}
+
+#[test]
+fn rejects_unusable_batch_settings_naming_the_key() {
+	let cases = [
+		(
+			r#"roots = ["../samples", "/srv/coordinates"]"#,
+			"roots = []",
+			"files.roots",
+		),
+		("max_bytes = 4194304", "max_bytes = 0", "files.max_bytes"),
+		("max_points = 10000", "max_points = 0", "files.max_points"),
+		(
+			"poll_interval_ms = 1000",
+			"poll_interval_ms = 249",
+			"tasks.poll_interval_ms",
+		),
+	];
+	for (valid, invalid, key) in cases {
+		let message = parse(&VALID.replace(valid, invalid))
+			.unwrap_err()
+			.to_string();
+		assert!(message.contains(key), "{message}");
+	}
+}
+
+#[test]
+fn accepts_the_shortest_poll_interval() {
+	let text = VALID.replace("poll_interval_ms = 1000", "poll_interval_ms = 250");
+	let config = parse(&text).expect("valid configuration");
+	assert_eq!(config.tasks.poll_interval(), Duration::from_millis(250));
 }

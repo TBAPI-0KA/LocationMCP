@@ -13,7 +13,7 @@ URL mode stays unused: nothing in this domain happens outside the host.
 - **ENU origin.** The form has `latitude` (number, -90 to 90, required), `longitude` (number, -180 to 180, required) and `height` (number, default 0), with a message saying that ENU offsets need an origin. Accepted content that does not parse or leaves the ranges is treated like a refusal: an `isError` result naming `origin`.
 - **Deletion.** The form has one boolean, `confirm`, default false, and a message naming the place and its coordinates. The place is read first, so an unknown id is an `isError` result naming it, with no question.
 - **Outcomes.** Accepting the origin form continues the call with that origin; declining or canceling it ends in the `isError` result. Accepting the deletion form with `confirm` true deletes and returns the place; anything else answers without error, with `deleted: false` and the place as it is. The output of `delete_place` therefore changes from the place to an object with `deleted` and `place`, and the tool-listing snapshot changes with it.
-- **Batches.** `convert_points` and `convert_file` ask before reading the file and before creating the job. A task is created only after the answer is in, as the Tasks extension requires MRTR rounds to finish first.
+- **Batches.** `convert_points` and `convert_file` ask before creating the job: before reading the file when the call names `enu` in `from` or `to`, and right after parsing it when only the file's columns reveal ENU. A task is created only after the answer is in, as the Tasks extension requires MRTR rounds to finish first.
 
 ### One questioner, one origin helper
 

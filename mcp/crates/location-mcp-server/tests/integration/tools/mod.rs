@@ -1,27 +1,40 @@
 //! The tool surface through a client of each era: the listing, argument errors, failures of the
 //! service and the shape of results.
 
+mod batch;
 mod geodesy;
 mod places;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use location_client::{
+	conversions::SourcePoints,
+	coordinates::LlhPoint,
 	error::ServiceError,
+	feed::MockEventFeed,
 	measurements::{DistanceMethod, DistanceResult},
-	service::MockLocationService,
+	service::{LocationService, MockLocationService},
 };
-use location_mcp_server::{LISTING_TTL_MS, tools::errors::SERVICE_UNAVAILABLE};
+use location_mcp_server::{
+	LISTING_TTL_MS, LocationMcpServer,
+	batch::{Batches, watcher::FeedJobWatcher},
+	files::{FilePoints, MockFileAccess, PointLocation},
+	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
+	tools::errors::SERVICE_UNAVAILABLE,
+};
 use rmcp::model::{CacheScope, ResultType, Tool};
 use serde_json::{Value, json};
 
 use crate::support::{
-	ERAS, Era, call, connect, connect_without_service, error_text, structured, within,
+	ERAS, Era, call, connect, connect_client, connect_without_service, error_text, serve,
+	structured, within,
 };
 
 /// The listing's order: by name.
-const TOOL_NAMES: [&str; 9] = [
+const TOOL_NAMES: [&str; 11] = [
 	"convert_coordinates",
+	"convert_file",
+	"convert_points",
 	"create_place",
 	"delete_place",
 	"find_destination",
@@ -48,6 +61,8 @@ fn valid_arguments(tool: &str) -> Value {
 	let point = json!({ "latitude": 48.8584, "longitude": 2.2945 });
 	match tool {
 		"convert_coordinates" => json!({ "from": "llh", "to": "ecef", "point": point }),
+		"convert_points" => json!({ "from": "llh", "to": "ecef", "points": [point] }),
+		"convert_file" => json!({ "path": "points.csv", "to": "ecef" }),
 		"measure_distance" => json!({ "from": point, "to": point }),
 		"find_destination" => json!({ "origin": point, "azimuth": 90, "distance": 1000 }),
 		"measure_area" => json!({ "vertices": [point, point, point] }),
@@ -77,7 +92,7 @@ fn tool<'a>(tools: &'a [Tool], name: &str) -> &'a Tool {
 }
 
 #[tokio::test]
-async fn both_eras_list_the_nine_tools_with_titles_and_descriptions() {
+async fn both_eras_list_the_eleven_tools_with_titles_and_descriptions() {
 	for era in ERAS {
 		let tools = list(era).await;
 		let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
@@ -149,7 +164,7 @@ async fn annotations_follow_what_each_tool_does() {
 		assert_eq!(annotations.open_world_hint, Some(false), "{name}");
 		let expected = match name {
 			name if READING_TOOLS.contains(&name) => (true, false, true),
-			"create_place" => (false, false, false),
+			"create_place" | "convert_points" | "convert_file" => (false, false, false),
 			"update_place" | "delete_place" => (false, true, true),
 			_ => unreachable!(),
 		};
@@ -270,9 +285,38 @@ async fn every_tool_answers_one_sentence_naming_no_address_while_the_service_is_
 	service
 		.expect_get_place()
 		.returning(|_| Err(ServiceError::Unavailable));
-	let service = Arc::new(service);
+	service
+		.expect_submit_batch()
+		.returning(|_| Err(ServiceError::Unavailable));
+	let service: Arc<dyn LocationService> = Arc::new(service);
+	let mut files = MockFileAccess::new();
+	files.expect_read_points().returning(|_| {
+		Ok(FilePoints {
+			points: SourcePoints::Llh(vec![LlhPoint {
+				latitude: 48.8584,
+				longitude: 2.2945,
+				height: 0.0,
+			}]),
+			locations: vec![PointLocation::Line(2)],
+		})
+	});
+	let batches = Batches {
+		files: Arc::new(files),
+		// The batch is refused, so the watcher never subscribes to the feed.
+		watcher: Arc::new(FeedJobWatcher::new(
+			Arc::clone(&service),
+			Arc::new(MockEventFeed::new()),
+			Duration::from_secs(1),
+		)),
+		poll_interval: Duration::from_secs(1),
+	};
+	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
 	for era in ERAS {
-		let client = connect(service.clone(), era).await;
+		let io = serve(
+			LocationMcpServer::new("dev", &service, &hub, &batches),
+			64 * 1024,
+		);
+		let client = connect_client(io, era, era.client_config()).await;
 		for name in TOOL_NAMES {
 			let result = call(&client, name, valid_arguments(name)).await;
 			let text = error_text(&result);

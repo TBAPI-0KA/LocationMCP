@@ -12,6 +12,8 @@ use location_client::service::{LocationService, MockLocationService};
 use location_mcp::{config::HttpConfig, http};
 use location_mcp_server::{
 	LocationMcpServer,
+	batch::{Batches, watcher::MockJobWatcher},
+	files::MockFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
 };
 use tokio::{net::TcpListener, task::JoinHandle};
@@ -63,11 +65,29 @@ pub async fn start_server_with(
 	service: Arc<dyn LocationService>,
 	subscriptions: Arc<dyn SubscriptionHub>,
 ) -> RunningServer {
+	start_server_with_batches(service, subscriptions, &unused_batches()).await
+}
+
+/// What the batch tools need, for a server whose batch tools are not called: the mocks have no
+/// expectations.
+pub fn unused_batches() -> Batches {
+	Batches {
+		files: Arc::new(MockFileAccess::new()),
+		watcher: Arc::new(MockJobWatcher::new()),
+		poll_interval: Duration::from_secs(1),
+	}
+}
+
+pub async fn start_server_with_batches(
+	service: Arc<dyn LocationService>,
+	subscriptions: Arc<dyn SubscriptionHub>,
+	batches: &Batches,
+) -> RunningServer {
 	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
 	let addr = listener.local_addr().expect("local address");
 	let config = http_config(addr);
 	let shutdown = CancellationToken::new();
-	let handler = LocationMcpServer::new(VERSION, &service, &subscriptions);
+	let handler = LocationMcpServer::new(VERSION, &service, &subscriptions, batches);
 	let router = http::router(&config, VERSION, handler, &shutdown);
 	let token = shutdown.clone();
 	let task = tokio::spawn(async move { http::serve(listener, router, token, &config).await });
@@ -78,8 +98,8 @@ pub async fn start_server_with(
 	}
 }
 
-/// A configuration file for the binary that binds, or is checked at, `bind`, and calls the
-/// location service at `service`.
+/// A configuration file for the binary that binds, or is checked at, `bind`, calls the location
+/// service at `service`, and reads files from `directory`, where it is written.
 pub fn write_config(directory: &Path, bind: SocketAddr, service: SocketAddr) -> PathBuf {
 	let path = directory.join("location-mcp.test.toml");
 	let text = format!(
@@ -98,6 +118,14 @@ format = "text"
 [service]
 url = "http://{service}"
 request_timeout_ms = 5000
+
+[files]
+roots = ["."]
+max_bytes = 4194304
+max_points = 10000
+
+[tasks]
+poll_interval_ms = 1000
 "#
 	);
 	std::fs::write(&path, text).expect("write configuration");

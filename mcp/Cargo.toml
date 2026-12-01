@@ -13,13 +13,17 @@ async-trait = "0.1.92"
 axum = "0.8.9"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+csv = "1.4.0"
+dunce = "1.0.5"
 eventsource-stream = "0.2.3"
 futures = "0.3.34"
+geojson = { version = "1.0.0", default-features = false }
 http = "1.5.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["http1", "server-graceful", "service", "tokio"] }
 insta = { version = "1.49.0", features = ["json"] }
+junction = "2.1.0"
 location-client = { path = "crates/location-client" }
 location-mcp-server = { path = "crates/location-mcp-server" }
 mockall = "0.15.0"

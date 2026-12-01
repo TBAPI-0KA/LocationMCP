@@ -147,7 +147,7 @@ fn serves_discovery_and_tools_while_the_service_is_down() {
 	};
 	assert_eq!(reply(1)["result"]["resultType"], "complete");
 	let tools = reply(2)["result"]["tools"].as_array().map_or(0, Vec::len);
-	assert_eq!(tools, 9);
+	assert_eq!(tools, 11);
 	let call = &reply(3)["result"];
 	assert_eq!(call["isError"], true, "{call}");
 	assert_eq!(call["content"][0]["text"], SERVICE_UNAVAILABLE, "{call}");

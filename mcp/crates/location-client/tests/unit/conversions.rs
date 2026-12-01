@@ -138,3 +138,23 @@ fn a_result_schema_offers_the_point_of_each_frame() {
 		json!(["east", "north", "up"])
 	);
 }
+
+#[test]
+fn a_batch_of_points_tells_its_frame_and_size() {
+	let points = SourcePoints::Llh(vec![EIFFEL_TOWER, EIFFEL_TOWER]);
+	assert_eq!(
+		(points.frame(), points.len(), points.is_empty()),
+		(Frame::Llh, 2, false)
+	);
+	let points = SourcePoints::Ecef(Vec::new());
+	assert_eq!(
+		(points.frame(), points.len(), points.is_empty()),
+		(Frame::Ecef, 0, true)
+	);
+	let points = SourcePoints::Enu(vec![EnuPoint {
+		east: 1.0,
+		north: 2.0,
+		up: 3.0,
+	}]);
+	assert_eq!((points.frame(), points.len()), (Frame::Enu, 1));
+}

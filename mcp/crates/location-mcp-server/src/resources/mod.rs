@@ -1,12 +1,12 @@
 //! Places and batch jobs as resources: the listing of places, the templates, reads, and the
-//! entries and links that describe a place, shared by the listing and the place tools.
+//! entries and links that describe a place or a job, shared by the listing and the tools.
 
 pub mod completion;
 pub mod uri;
 
 use location_client::{
 	error::ServiceError,
-	jobs::JobStatus,
+	jobs::{Job, JobStatus},
 	places::Place,
 	problems::{JOB_NOT_COMPLETED, ProblemDetails, VALIDATION_ERROR},
 	service::LocationService,
@@ -21,7 +21,10 @@ use rmcp::{
 use serde::Serialize;
 use serde_json::json;
 
-use crate::tools::errors::{SERVICE_UNAVAILABLE, UNEXPECTED_RESPONSE};
+use crate::{
+	batch::point_noun,
+	tools::errors::{SERVICE_UNAVAILABLE, UNEXPECTED_RESPONSE},
+};
 use uri::{JOB_RESULT_TEMPLATE, JOB_TEMPLATE, PLACE_TEMPLATE, ResourceUri};
 
 /// The MIME type of every resource.
@@ -131,6 +134,41 @@ pub fn place_link(place: &Place) -> Resource {
 		&place.name,
 	)
 	.with_description(place_description(place))
+	.with_mime_type(JSON_MIME_TYPE)
+}
+
+/// The `resource_link` of a batch job: its URI, the template's name and title, the MIME type, and
+/// its state in words.
+#[must_use]
+pub fn job_link(job: &Job) -> Resource {
+	Resource::new(ResourceUri::Job(job.id.clone()).to_string(), "job")
+		.with_title("Batch conversion job")
+		.with_description(format!(
+			"The job, {}: {} of {} {} from `{}` to `{}`.",
+			status_name(job.status),
+			job.processed,
+			job.total,
+			point_noun(job.total),
+			job.from,
+			job.to
+		))
+		.with_mime_type(JSON_MIME_TYPE)
+}
+
+/// The `resource_link` of the converted points of a completed job.
+#[must_use]
+pub fn job_result_link(job: &Job) -> Resource {
+	Resource::new(
+		ResourceUri::JobResult(job.id.clone()).to_string(),
+		"job_result",
+	)
+	.with_title("Batch conversion result")
+	.with_description(format!(
+		"The {} converted {} in `{}`, in input order.",
+		job.total,
+		point_noun(job.total),
+		job.to
+	))
 	.with_mime_type(JSON_MIME_TYPE)
 }
 

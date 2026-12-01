@@ -18,3 +18,12 @@ fn an_llh_point_without_height_reads_as_height_zero() {
 	};
 	assert_eq!(point, expected);
 }
+
+#[test]
+fn frames_display_as_the_service_names_them() {
+	let names: Vec<String> = [Frame::Llh, Frame::Ecef, Frame::Enu]
+		.iter()
+		.map(ToString::to_string)
+		.collect();
+	assert_eq!(names, ["llh", "ecef", "enu"]);
+}

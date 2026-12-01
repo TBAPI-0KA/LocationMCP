@@ -87,3 +87,27 @@ fn statuses_are_named_in_lowercase() {
 		json!(["queued", "running", "completed", "failed", "cancelled"])
 	);
 }
+
+#[test]
+fn a_job_schema_names_the_members_every_job_writes() {
+	let schema = crate::output_schema::<Job>();
+	assert_eq!(
+		schema["required"],
+		json!([
+			"id",
+			"status",
+			"from",
+			"to",
+			"total",
+			"processed",
+			"createdAt",
+			"updatedAt",
+		])
+	);
+	for optional in ["origin", "startedAt", "finishedAt", "error"] {
+		assert!(
+			schema["properties"][optional].is_object(),
+			"{optional}: {schema}"
+		);
+	}
+}

@@ -1,3 +1,4 @@
+mod files;
 mod resources;
 mod server;
 mod subscriptions;

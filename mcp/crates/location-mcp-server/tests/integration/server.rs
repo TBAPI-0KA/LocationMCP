@@ -72,6 +72,8 @@ async fn instructions_are_short_name_every_tool_and_match_in_both_eras() {
 		"create_place",
 		"update_place",
 		"delete_place",
+		"convert_points",
+		"convert_file",
 	] {
 		assert!(instructions.contains(tool), "{tool}");
 	}
@@ -86,4 +88,20 @@ async fn an_unknown_tool_is_a_protocol_error_in_both_eras() {
 			.expect_err("an unknown tool");
 		assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{era:?}");
 	}
+}
+
+#[tokio::test]
+async fn both_eras_declare_the_same_capabilities_and_match_their_snapshot() {
+	let mut declared = Vec::new();
+	for era in ERAS {
+		let client = connect_without_service(era).await;
+		let info = client.peer_info().expect("server peer info");
+		declared.push(serde_json::to_value(&info.capabilities).expect("capabilities"));
+	}
+	assert_eq!(declared[0], declared[1]);
+	assert_eq!(
+		declared[0]["extensions"]["io.modelcontextprotocol/tasks"],
+		serde_json::json!({})
+	);
+	insta::assert_json_snapshot!("server_capabilities", declared[0]);
 }

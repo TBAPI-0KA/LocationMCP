@@ -1,6 +1,7 @@
 //! The tools. Each group module builds the routes of its tools; this module holds what they share:
 //! how a tool is declared, how its arguments are read and how its outcome is answered.
 
+pub mod batch;
 pub mod errors;
 pub mod geodesy;
 pub mod places;
@@ -110,11 +111,7 @@ where
 	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
 	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
 {
-	let tool = Tool::new(definition.name, definition.description, JsonObject::new())
-		.with_title(definition.title)
-		.with_input_schema::<A>()
-		.with_output_schema::<O>()
-		.with_annotations(definition.effect.annotations());
+	let tool = declare::<A, O>(definition);
 	let service = Arc::clone(service);
 	ToolRoute::new(tool, move |arguments: JsonObject| {
 		let service = Arc::clone(&service);
@@ -129,6 +126,16 @@ where
 			}
 		}
 	})
+}
+
+/// The listing entry of a tool: its definition, with the input schema of `A` and the output schema
+/// of `O`.
+fn declare<A: JsonSchema + 'static, O: JsonSchema + 'static>(definition: &Definition) -> Tool {
+	Tool::new(definition.name, definition.description, JsonObject::new())
+		.with_title(definition.title)
+		.with_input_schema::<A>()
+		.with_output_schema::<O>()
+		.with_annotations(definition.effect.annotations())
 }
 
 /// `output` as structured content and as its text copy, followed by `links`.

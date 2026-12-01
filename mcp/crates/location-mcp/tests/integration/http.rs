@@ -1,21 +1,31 @@
-//! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras, a
-//! stateless tool call, a listen stream, health, shutdown.
+//! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras,
+//! stateless tool calls with and without progress, a listen stream, health, shutdown.
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+	net::SocketAddr,
+	sync::{Arc, Mutex},
+	time::Duration,
+};
 
 use crate::support::{
-	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, eventually,
-	free_address, start_server, start_server_with, within, write_config,
+	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, RunningServer, VERSION,
+	eventually, free_address, start_server, start_server_with, start_server_with_batches, within,
+	write_config,
 };
 use axum::{Router, routing::post};
 use location_client::{
+	conversions::ConvertedPoint,
+	coordinates::{EcefPoint, Frame},
 	events::{EventPayload, ServiceEvent},
 	feed::{FeedSignal, FeedSubscription, MockEventFeed},
 	http::{HttpClientConfig, HttpLocationService},
+	jobs::{Job, JobResult, JobStatus},
 	places::Place,
-	service::MockLocationService,
+	service::{LocationService, MockLocationService},
 };
 use location_mcp_server::{
+	batch::{Batches, watcher::FeedJobWatcher},
+	files::MockFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub, relay::EventRelay},
 	tools::errors::SERVICE_UNAVAILABLE,
 };
@@ -89,6 +99,34 @@ fn measure_area_request(client: &Client, url: &str) -> RequestBuilder {
 		.header("MCP-Protocol-Version", "2026-07-28")
 		.header("Mcp-Method", "tools/call")
 		.header("Mcp-Name", "measure_area")
+		.body(body.to_string())
+}
+
+/// A stateless 2026-07-28 `tools/call` of `convert_points` for three points, with `token` as its
+/// progress token when given.
+fn convert_points_request(client: &Client, url: &str, token: Option<u64>) -> RequestBuilder {
+	let mut meta = modern_meta();
+	if let Some(token) = token {
+		meta["progressToken"] = json!(token);
+	}
+	let point = json!({ "latitude": 48.8584, "longitude": 2.2945 });
+	let body = json!({
+		"jsonrpc": "2.0",
+		"id": 3,
+		"method": "tools/call",
+		"params": {
+			"_meta": meta,
+			"name": "convert_points",
+			"arguments": { "from": "llh", "to": "ecef", "points": [point, point, point] },
+		},
+	});
+	client
+		.post(url)
+		.header("Accept", ACCEPT)
+		.header("Content-Type", "application/json")
+		.header("MCP-Protocol-Version", "2026-07-28")
+		.header("Mcp-Method", "tools/call")
+		.header("Mcp-Name", "convert_points")
 		.body(body.to_string())
 }
 
@@ -570,4 +608,164 @@ async fn bind_failure_names_the_address() {
 	assert!(!output.status.success(), "{}", output.status);
 	let stderr = String::from_utf8_lossy(&output.stderr);
 	assert!(stderr.contains(&format!("binding {address}")), "{stderr}");
+}
+
+/// A job of three points that the test runs: the service answers its state, and the event stream
+/// is a channel the test sends into.
+struct ThreePointJob {
+	job: Arc<Mutex<Job>>,
+	reads: Arc<Mutex<usize>>,
+	signals: broadcast::Sender<FeedSignal>,
+}
+
+impl ThreePointJob {
+	/// The job, and a server whose batch tools run it.
+	async fn start() -> (Self, RunningServer) {
+		let job = Arc::new(Mutex::new(Job {
+			id: "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91".to_owned(),
+			status: JobStatus::Queued,
+			from: Frame::Llh,
+			to: Frame::Ecef,
+			origin: None,
+			total: 3,
+			processed: 0,
+			created_at: "2026-03-14T09:26:53.589Z".to_owned(),
+			updated_at: "2026-03-14T09:26:53.589Z".to_owned(),
+			started_at: None,
+			finished_at: None,
+			error: None,
+		}));
+		let reads = Arc::new(Mutex::new(0));
+		let mut service = MockLocationService::new();
+		let submitted = Arc::clone(&job);
+		service
+			.expect_submit_batch()
+			.returning(move |_| Ok(submitted.lock().unwrap().clone()));
+		let (read, counted) = (Arc::clone(&job), Arc::clone(&reads));
+		service.expect_get_job().returning(move |_| {
+			*counted.lock().unwrap() += 1;
+			Ok(read.lock().unwrap().clone())
+		});
+		service.expect_job_result().returning(|_| {
+			let point = ConvertedPoint::Ecef(EcefPoint {
+				x: 6_378_137.0,
+				y: 0.0,
+				z: 0.0,
+			});
+			Ok(JobResult {
+				points: vec![point; 3],
+			})
+		});
+		let service: Arc<dyn LocationService> = Arc::new(service);
+		let (signals, _) = broadcast::channel(16);
+		let subscriptions = signals.clone();
+		let mut feed = MockEventFeed::new();
+		feed.expect_subscribe()
+			.returning(move || FeedSubscription::new(subscriptions.subscribe()));
+		let batches = Batches {
+			files: Arc::new(MockFileAccess::new()),
+			watcher: Arc::new(FeedJobWatcher::new(
+				Arc::clone(&service),
+				Arc::new(feed),
+				Duration::from_millis(20),
+			)),
+			poll_interval: Duration::from_secs(1),
+		};
+		let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
+		let server = start_server_with_batches(service, hub, &batches).await;
+		(
+			Self {
+				job,
+				reads,
+				signals,
+			},
+			server,
+		)
+	}
+
+	/// Once a watcher follows the job and has read it, sends two progress events and completes it.
+	async fn run(&self) {
+		eventually("a watcher follows the job", || {
+			self.signals.receiver_count() > 0 && *self.reads.lock().unwrap() > 0
+		})
+		.await;
+		for processed in [1, 2] {
+			let running = Job {
+				status: JobStatus::Running,
+				processed,
+				..self.job.lock().unwrap().clone()
+			};
+			self.send(EventPayload::JobProgress(running));
+		}
+		let completed = {
+			let mut job = self.job.lock().unwrap();
+			job.status = JobStatus::Completed;
+			job.processed = 3;
+			job.clone()
+		};
+		self.send(EventPayload::JobCompleted(completed));
+	}
+
+	fn send(&self, payload: EventPayload) {
+		self.signals
+			.send(FeedSignal::Event(ServiceEvent { id: 1, payload }))
+			.expect("a watcher follows the stream");
+	}
+}
+
+#[tokio::test]
+async fn a_synchronous_call_streams_its_progress_before_the_result() {
+	let (job, server) = ThreePointJob::start().await;
+	let job = Arc::new(job);
+	let runner = Arc::clone(&job);
+	let events = tokio::spawn(async move { runner.run().await });
+	let mut response = within(
+		"tool call",
+		convert_points_request(&client(), &server.url("/mcp"), Some(7)).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+	assert!(response.headers().get("mcp-session-id").is_none());
+	let mut buffer = String::new();
+	for processed in [1.0, 2.0] {
+		let progress = next_message(&mut response, &mut buffer).await;
+		assert_eq!(progress["method"], "notifications/progress", "{progress}");
+		assert_eq!(progress["params"]["progressToken"], 7);
+		assert_eq!(progress["params"]["progress"].as_f64(), Some(processed));
+		assert_eq!(progress["params"]["total"].as_f64(), Some(3.0));
+		assert_eq!(
+			progress["params"]["message"],
+			format!("Converted {processed} of 3 points")
+		);
+	}
+	let result = next_message(&mut response, &mut buffer).await;
+	assert_eq!(result["id"], 3, "{result}");
+	assert_eq!(result["result"]["isError"], false, "{result}");
+	assert_eq!(
+		result["result"]["structuredContent"]["points"]
+			.as_array()
+			.map(Vec::len),
+		Some(3)
+	);
+	events.await.expect("the job ran");
+}
+
+#[tokio::test]
+async fn a_call_without_a_progress_token_gets_the_result_alone() {
+	let (job, server) = ThreePointJob::start().await;
+	let job = Arc::new(job);
+	let runner = Arc::clone(&job);
+	let events = tokio::spawn(async move { runner.run().await });
+	let response = within(
+		"tool call",
+		convert_points_request(&client(), &server.url("/mcp"), None).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(response.status(), StatusCode::OK);
+	let body = within("the result", response.text()).await.expect("body");
+	assert!(!body.contains("notifications/progress"), "{body}");
+	assert!(body.contains(r#""isError":false"#), "{body}");
+	events.await.expect("the job ran");
 }

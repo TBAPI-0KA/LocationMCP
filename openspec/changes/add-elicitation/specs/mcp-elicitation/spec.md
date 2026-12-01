@@ -49,7 +49,7 @@ The server SHALL ask only with form-mode elicitation, SHALL NOT use URL mode, an
 
 ### Requirement: Order of a batch's question
 
-`convert_points` and `convert_file` SHALL ask for a missing ENU origin before reading any file and before creating any job, and a task SHALL be created only after the answer is in.
+`convert_points` and `convert_file` SHALL ask for a missing ENU origin before creating any job, and before reading the file when the call names `enu` in `from` or `to`, else right after parsing it; a task SHALL be created only after the answer is in.
 
 #### Scenario: Batch asks before any file is read
 

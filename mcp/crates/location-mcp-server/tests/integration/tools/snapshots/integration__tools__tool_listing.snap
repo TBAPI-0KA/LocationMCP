@@ -269,6 +269,686 @@ expression: modern
     }
   },
   {
+    "name": "convert_file",
+    "title": "Convert file",
+    "description": "Converts the points of a coordinate file between frames on the WGS 84 datum, as one batch job of the location service. `path` names a `.csv`, `.geojson` or `.json` file in one of the server's allowed directories, relative to the server's working directory or absolute. A CSV file has a header row whose columns give the frame: `latitude`, `longitude` and optionally `height` for `llh`; `x`, `y` and `z` for `ecef`; `east`, `north` and `up` for `enu`; other columns are ignored. A GeoJSON file holds `Point` and `MultiPoint` geometries, each position longitude, latitude and an optional height, in `llh`. `from`, when given, must match the file's frame. `origin`, an LLH point, is required when the file's frame or `to` is `enu`. Returns the job and, for at most 100 points, the converted points in input order, with links to the job and to its result; a client that supports tasks gets a task to poll instead.",
+    "inputSchema": {
+      "$defs": {
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Frame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The frame of the file's points, which the file declares; when given, it must match."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the local tangent plane, an LLH point; required when the file's frame or `to` is `enu`."
+        },
+        "path": {
+          "description": "A `.csv`, `.geojson` or `.json` file in an allowed directory, relative to the server's working directory or absolute.",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame to convert the points into."
+        }
+      },
+      "required": [
+        "path",
+        "to"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ConvertedPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlhPoint"
+            },
+            {
+              "$ref": "#/$defs/EcefPoint"
+            },
+            {
+              "$ref": "#/$defs/EnuPoint"
+            }
+          ],
+          "description": "A converted point in the members of its frame; the reply names no frame, the members tell."
+        },
+        "EcefPoint": {
+          "description": "Earth-centered, Earth-fixed X, Y and Z in meters (EPSG:4978).",
+          "properties": {
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "EnuPoint": {
+          "description": "East, North and Up in meters, in the tangent plane of an LLH origin.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "up": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Job": {
+          "description": "A batch conversion job: its status and progress, without its points.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, like every timestamp of a job.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Why a failed job failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "finishedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "$ref": "#/$defs/Frame"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LlhPoint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processed": {
+              "description": "Points converted so far.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/JobStatus"
+            },
+            "to": {
+              "$ref": "#/$defs/Frame"
+            },
+            "total": {
+              "description": "Points in the batch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "from",
+            "to",
+            "total",
+            "processed",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "JobStatus": {
+          "description": "Where a job stands; `completed`, `failed` and `cancelled` are final.",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/Job",
+          "description": "The job: its id, status, frames and progress."
+        },
+        "points": {
+          "description": "The converted points in input order, in the members of the frame `to`; absent when the job has more than 100 points.",
+          "items": {
+            "$ref": "#/$defs/ConvertedPoint"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "convert_points",
+    "title": "Convert points",
+    "description": "Converts many points between coordinate frames on the WGS 84 datum, as one batch job of the location service. `points` holds at least one point, each in the members of the frame `from`: `latitude`, `longitude` and optionally `height` for `llh` (degrees, and meters above the ellipsoid), `x`, `y` and `z` for `ecef`, `east`, `north` and `up` for `enu` (meters). `origin`, an LLH point, is required when `from` or `to` is `enu`. Returns the job and, for at most 100 points, the converted points in input order, with links to the job and to its result; a client that supports tasks gets a task to poll instead.",
+    "inputSchema": {
+      "$defs": {
+        "Ecef": {
+          "additionalProperties": false,
+          "description": "Earth-centered, Earth-fixed coordinates (EPSG:4978).",
+          "properties": {
+            "x": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "y": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "z": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "Enu": {
+          "additionalProperties": false,
+          "description": "East, North and Up in the local tangent plane of the origin.",
+          "properties": {
+            "east": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "north": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "up": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame of `points`."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the local tangent plane, an LLH point; required when `from` or `to` is `enu`."
+        },
+        "points": {
+          "description": "At least one point, each in the members of `from`: `latitude`, `longitude` and optionally `height` for `llh`; `x`, `y` and `z` for `ecef`; `east`, `north` and `up` for `enu`.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Llh"
+              },
+              {
+                "$ref": "#/$defs/Ecef"
+              },
+              {
+                "$ref": "#/$defs/Enu"
+              }
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "to": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame to convert the points into."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "points"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ConvertedPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlhPoint"
+            },
+            {
+              "$ref": "#/$defs/EcefPoint"
+            },
+            {
+              "$ref": "#/$defs/EnuPoint"
+            }
+          ],
+          "description": "A converted point in the members of its frame; the reply names no frame, the members tell."
+        },
+        "EcefPoint": {
+          "description": "Earth-centered, Earth-fixed X, Y and Z in meters (EPSG:4978).",
+          "properties": {
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "EnuPoint": {
+          "description": "East, North and Up in meters, in the tangent plane of an LLH origin.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "up": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Job": {
+          "description": "A batch conversion job: its status and progress, without its points.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, like every timestamp of a job.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Why a failed job failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "finishedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "$ref": "#/$defs/Frame"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LlhPoint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processed": {
+              "description": "Points converted so far.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/JobStatus"
+            },
+            "to": {
+              "$ref": "#/$defs/Frame"
+            },
+            "total": {
+              "description": "Points in the batch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "from",
+            "to",
+            "total",
+            "processed",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "JobStatus": {
+          "description": "Where a job stands; `completed`, `failed` and `cancelled` are final.",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/Job",
+          "description": "The job: its id, status, frames and progress."
+        },
+        "points": {
+          "description": "The converted points in input order, in the members of the frame `to`; absent when the job has more than 100 points.",
+          "items": {
+            "$ref": "#/$defs/ConvertedPoint"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "create_place",
     "title": "Create place",
     "description": "Saves a place: `name` (1 to 100 characters, unique regardless of case), `latitude` and `longitude` in degrees on the WGS 84 datum, and optionally `height` in meters above the ellipsoid (default 0), `description` (up to 1,000 characters) and `tags` (up to 20, each 1 to 50 characters). Returns the place with its id.",

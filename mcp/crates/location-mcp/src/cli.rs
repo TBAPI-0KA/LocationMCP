@@ -5,12 +5,14 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use location_client::{
-	feed::EventFollower,
+	feed::{EventFeed, EventFollower},
 	http::{HttpClientConfig, HttpEventConnector, HttpLocationService},
 	service::LocationService,
 };
 use location_mcp_server::{
 	LocationMcpServer,
+	batch::{Batches, watcher::FeedJobWatcher},
+	files::fs::FsFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub, relay::EventRelay},
 };
 use tokio::net::TcpListener;
@@ -79,8 +81,10 @@ impl Cli {
 				let version = version::of_running_executable();
 				let service = location_service(&config.service)?;
 				let shutdown = shutdown::on_signal()?;
-				let subscriptions = subscription_hub(&config.service, &shutdown)?;
-				let handler = LocationMcpServer::new(&version, &service, &subscriptions);
+				let feed = event_feed(&config.service, &shutdown)?;
+				let subscriptions = subscription_hub(feed.as_ref());
+				let batches = batches(&config, &service, &feed);
+				let handler = LocationMcpServer::new(&version, &service, &subscriptions, &batches);
 				match transport {
 					Transport::Stdio => stdio::serve(&version, handler, shutdown).await,
 					Transport::Http => {
@@ -107,17 +111,47 @@ fn location_service(config: &ServiceConfig) -> anyhow::Result<Arc<dyn LocationSe
 	Ok(Arc::new(client))
 }
 
-/// The hub of change notifications every handler shares, fed by the one follower of the service's
-/// event stream, which runs until `shutdown`. Like the client, the follower opens no connection at
-/// startup: it connects in the background and retries while the service is down.
-fn subscription_hub(
+/// The one follower of the service's event stream, which runs until `shutdown`. Like the client, it
+/// opens no connection at startup: it connects in the background and retries while the service is
+/// down.
+fn event_feed(
 	config: &ServiceConfig,
 	shutdown: &CancellationToken,
-) -> anyhow::Result<Arc<dyn SubscriptionHub>> {
+) -> anyhow::Result<Arc<dyn EventFeed>> {
 	let connector =
 		HttpEventConnector::new(&config.url).context("building the event stream client")?;
-	let feed = EventFollower::spawn(Arc::new(connector), shutdown.clone());
+	Ok(Arc::new(EventFollower::spawn(
+		Arc::new(connector),
+		shutdown.clone(),
+	)))
+}
+
+/// The hub of change notifications every handler shares, fed by `feed`.
+fn subscription_hub(feed: &dyn EventFeed) -> Arc<dyn SubscriptionHub> {
 	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
-	EventRelay::new(Arc::clone(&hub)).spawn(&feed);
-	Ok(hub)
+	EventRelay::new(Arc::clone(&hub)).spawn(feed);
+	hub
+}
+
+/// What the batch tools need besides the service: the allowed directories with their limits, and
+/// a watcher that follows a job through `feed`.
+fn batches(
+	config: &Config,
+	service: &Arc<dyn LocationService>,
+	feed: &Arc<dyn EventFeed>,
+) -> Batches {
+	let poll_interval = config.tasks.poll_interval();
+	Batches {
+		files: Arc::new(FsFileAccess::new(
+			config.files.roots.clone(),
+			config.files.max_bytes,
+			config.files.max_points,
+		)),
+		watcher: Arc::new(FeedJobWatcher::new(
+			Arc::clone(service),
+			Arc::clone(feed),
+			poll_interval,
+		)),
+		poll_interval,
+	}
 }

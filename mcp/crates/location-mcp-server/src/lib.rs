@@ -1,5 +1,7 @@
 //! The MCP surface of Location MCP: the handler both transports and the tests serve.
 
+pub mod batch;
+pub mod files;
 pub mod resources;
 pub mod subscriptions;
 pub mod tools;
@@ -8,6 +10,7 @@ use std::{
 	fmt,
 	future::ready,
 	sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+	time::Duration,
 };
 
 use location_client::service::LocationService;
@@ -15,15 +18,17 @@ use rmcp::{
 	ErrorData, Peer, RoleServer, ServerHandler,
 	handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
 	model::{
-		CacheScope, CallToolRequestParams, CallToolResponse, CompleteRequestParams, CompleteResult,
-		DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
-		ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-		ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
-		SubscribeRequestParams, SubscriptionFilter, UnsubscribeRequestParams,
+		CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams,
+		CompleteRequestParams, CompleteResult, DiscoverResult, GetTaskParams, GetTaskResult,
+		Implementation, InitializeRequestParams, InitializeResult, ListResourceTemplatesResult,
+		ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+		ReadResourceResponse, ServerCapabilities, ServerConfig, SubscribeRequestParams,
+		SubscriptionFilter, UnsubscribeRequestParams, UpdateTaskParams,
 	},
 	service::{MaybeSendFuture, RequestContext, SubscriptionContext},
 };
 
+use batch::Batches;
 use resources::uri::ResourceUri;
 use subscriptions::{SessionId, SubscriptionHub, accepted_filter};
 
@@ -54,6 +59,13 @@ next page.
 - find_nearby_places: the saved places within a radius of a point, nearest first.
 - create_place, update_place and delete_place: save, change and remove a place. Place names are \
 unique regardless of case; ids come from the other place tools.
+- convert_points: many points of one frame into another, as one batch job.
+- convert_file: the points of a CSV or GeoJSON file in one of the server's allowed directories, as \
+one batch job.
+
+A batch result holds the job and, for at most 100 points, the converted points; the points of any \
+completed job are at `location://jobs/{id}/result`. A client that supports the Tasks extension \
+gets a task to poll; any other gets the result when the job ends, with progress notifications.
 
 A failed call answers with a short text that names the argument to correct.";
 
@@ -72,24 +84,33 @@ pub struct LocationMcpServer {
 	tools: Arc<ToolRouter<Self>>,
 	service: Arc<dyn LocationService>,
 	subscriptions: Arc<dyn SubscriptionHub>,
+	/// The interval tasks suggest to poll at.
+	poll_interval: Duration,
 	session: SessionSlot,
 	listens: PendingListens,
 }
 
 impl LocationMcpServer {
 	/// `version` is the commit the build records, or `dev`; `service` is the location service the
-	/// tools and resources call; `subscriptions` holds the listeners of change notifications.
+	/// tools and resources call; `subscriptions` holds the listeners of change notifications;
+	/// `batches` is what the batch tools and tasks need besides the service.
 	#[must_use]
 	pub fn new(
 		version: impl Into<String>,
 		service: &Arc<dyn LocationService>,
 		subscriptions: &Arc<dyn SubscriptionHub>,
+		batches: &Batches,
 	) -> Self {
 		Self {
 			version: version.into(),
-			tools: Arc::new(tools::geodesy::router(service) + tools::places::router(service)),
+			tools: Arc::new(
+				tools::geodesy::router(service)
+					+ tools::places::router(service)
+					+ tools::batch::router(service, batches),
+			),
 			service: Arc::clone(service),
 			subscriptions: Arc::clone(subscriptions),
+			poll_interval: batches.poll_interval,
 			session: SessionSlot::default(),
 			listens: PendingListens::default(),
 		}
@@ -187,6 +208,7 @@ impl ServerHandler for LocationMcpServer {
 			.enable_resources_subscribe()
 			.enable_resources_list_changed()
 			.enable_tools()
+			.enable_tasks()
 			.build();
 		ServerConfig::new(capabilities)
 			.with_server_info(
@@ -239,6 +261,32 @@ impl ServerHandler for LocationMcpServer {
 		self.tools
 			.call(ToolCallContext::new(self, request, context))
 			.await
+	}
+
+	/// The task is the job: its state comes from the service on every read.
+	async fn get_task(
+		&self,
+		request: GetTaskParams,
+		_context: RequestContext<RoleServer>,
+	) -> Result<GetTaskResult, ErrorData> {
+		batch::task::get(self.service.as_ref(), &request.task_id, self.poll_interval).await
+	}
+
+	/// The batch tasks never ask for input, so there is nothing to update.
+	async fn update_task(
+		&self,
+		request: UpdateTaskParams,
+		_context: RequestContext<RoleServer>,
+	) -> Result<(), ErrorData> {
+		batch::task::update(self.service.as_ref(), &request.task_id).await
+	}
+
+	async fn cancel_task(
+		&self,
+		request: CancelTaskParams,
+		_context: RequestContext<RoleServer>,
+	) -> Result<(), ErrorData> {
+		batch::task::cancel(self.service.as_ref(), &request.task_id).await
 	}
 
 	async fn list_resources(

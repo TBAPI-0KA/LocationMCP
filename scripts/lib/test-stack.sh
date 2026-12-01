@@ -105,6 +105,35 @@ stack_runs_as_non_root() {
 	done
 }
 
+stack_samples_are_read_only() {
+	local writable
+	writable="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/workspace/samples"}}{{.RW}}{{end}}{{end}}' "$(compose ps -q location-mcp)")" || return 1
+	[[ "$writable" == "false" ]] || { info "samples mount writable: '$writable'"; return 1; }
+}
+
+# stack_call_tool <name> <arguments JSON>: a stateless 2026-07-28 tools/call over Streamable HTTP; prints the response.
+stack_call_tool() {
+	local meta='{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}'
+	curl --silent --max-time 120 "http://127.0.0.1:$MCP_PORT/mcp" \
+		-H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
+		-H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H "Mcp-Name: $1" \
+		--data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"_meta\":$meta,\"name\":\"$1\",\"arguments\":$2}}"
+}
+
+stack_converts_a_sample() {
+	local reply
+	reply="$(stack_call_tool convert_file '{"path":"samples/capitals.csv","to":"ecef"}')" || return 1
+	grep -q '"isError":false' <<<"$reply" && grep -q '"total":40' <<<"$reply" \
+		|| { info "convert_file reply: $reply"; return 1; }
+}
+
+stack_refuses_a_file_outside_the_samples() {
+	local reply
+	reply="$(stack_call_tool convert_file '{"path":"compose.yaml","to":"ecef"}')" || return 1
+	grep -q '"isError":true' <<<"$reply" && grep -q 'outside the allowed directories' <<<"$reply" \
+		|| { info "convert_file reply: $reply"; return 1; }
+}
+
 stack_database_marker_survives() {
 	local found
 	found="$(stack_psql --tuples-only --no-align --command "SELECT to_regclass('$STACK_MARKER_TABLE')" | tr -d '\r')" || return 1
@@ -169,6 +198,9 @@ stack_e2e() {
 	stack_check "both apps report $expected" stack_reports_version "$expected"
 	stack_check "every published port is bound to 127.0.0.1" stack_ports_on_loopback_only
 	stack_check "neither app container runs as root" stack_runs_as_non_root
+	stack_check "the MCP container mounts samples/ read-only" stack_samples_are_read_only
+	stack_check "convert_file converts samples/capitals.csv in the container" stack_converts_a_sample
+	stack_check "convert_file refuses a host file outside samples/" stack_refuses_a_file_outside_the_samples
 
 	stack_psql --command "CREATE TABLE $STACK_MARKER_TABLE (id integer)" >/dev/null
 	"$REPO_ROOT/scripts/up.sh"

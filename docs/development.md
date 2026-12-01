@@ -22,6 +22,7 @@ To develop and test, additionally:
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
 - `openspec/`: the project spec, capability specs, changes in flight and the roadmap.
+- `samples/`: coordinate files to try the batch tools with.
 - `docs/`: documentation beyond the README.
 - `compose.yaml`: the stack, at the repository root.
 - `.mcp.json`: the MCP servers Claude Code offers when started at the repository root.
@@ -138,16 +139,17 @@ With `stdio` the server speaks MCP over stdin and stdout and logs to stderr. Wit
 From the image (built by `scripts/up.sh`, tagged `location-mcp`):
 
 ```bash
-docker run -i --rm --network location-mcp_default location-mcp serve --transport stdio
+docker run -i --rm --network location-mcp_default \
+  -v "$(pwd)/samples:/workspace/samples:ro" -w /workspace location-mcp serve --transport stdio
 ```
 
-The image's entry point already passes `--config` with `config/location-mcp.docker.toml` baked in, so only the subcommand is given. Use `-i` and no `-t`: stdout carries the protocol. That configuration reaches the service by its Compose name, `location-service`, so the container joins the stack's network.
+The image's entry point already passes `--config` with `config/location-mcp.docker.toml` baked in, so only the subcommand is given. Use `-i` and no `-t`: stdout carries the protocol. That configuration reaches the service by its Compose name, `location-service`, so the container joins the stack's network. It also allows `/workspace/samples` as the one directory batch conversions read, and the server does not start without it, so the samples are mounted there as in Compose; in Git Bash, prefix the command with `MSYS_NO_PATHCONV=1` (see Troubleshooting).
 
 ## Using the server from Claude Code
 
 `.mcp.json` at the repository root declares two project servers:
 
-- `location`: Streamable HTTP at `http://127.0.0.1:43261/mcp`, the stack's MCP container. Available after `scripts/up.sh`.
+- `location`: Streamable HTTP at `http://127.0.0.1:43261/mcp`, the stack's MCP container. Available after `scripts/up.sh`. Its `timeout` of 600000 ms lifts Claude Code's 60-second limit on an HTTP request, which a batch conversion answered as one call can exceed.
 - `location-stdio`: the packaged binary, `deploy/location-mcp` with `deploy/location-mcp.local.toml`, launched by Claude Code over stdio. Available after `scripts/build.sh`; its tools call the stack's service on 127.0.0.1:43260, so the stack is up too.
 
 Relative paths in `.mcp.json` resolve against the directory Claude Code is launched from, so start it from the repository root:
@@ -163,6 +165,7 @@ On the first start Claude Code asks whether to use the servers of the project's 
 - "Convert latitude 48.8584, longitude 2.2945 to ECEF."
 - "How far is the Eiffel Tower from Big Ben, and in which direction?"
 - "Save the Eiffel Tower as a place tagged landmark, then list the places within 5 km of the Louvre."
+- "Convert samples/capitals.csv to ECEF."
 
 Claude Code negotiates protocol revision 2026-07-28 by default. To use 2025-11-25, with the initialize handshake and sessions, start it with `MCP_PROTOCOL_NEGOTIATION=legacy claude`; the tools answer the same. The variable belongs to Claude Code: the server reads no environment variables.
 
@@ -208,6 +211,42 @@ The follower connects in the background and reconnects by itself, so the server 
 
 - **2026-07-28:** `subscriptions/listen` with `resourcesListChanged` and the `resourceSubscriptions` it wants. The first message acknowledges the part the server honors: `resourcesListChanged` and the URIs that match a template; `toolsListChanged` and `promptsListChanged` are left out, since both lists are fixed per build. Every notification carries the subscription id in `_meta`, and the stream misses no change after its acknowledgement: one that happens while the server acknowledges it is sent right after. Each stream is sent from a queue of its own, so a client slow to read delays no other, and a change still waiting there is not queued again: a place updated three times while its update waits arrives as one update. The stream lasts until the client cancels it or closes it; a stream that does not take a notification within 5 seconds is dropped and ends with the `subscriptions/listen` result, and the client listens again.
 - **2025-11-25:** `resources/subscribe` and `resources/unsubscribe` per session, for the URIs that match a template. A session receives `notifications/resources/updated` for the URIs it subscribed to and `notifications/resources/list_changed` always, from its handshake until it closes. Its notifications wait in a queue of its own, as a stream's do, where a change still waiting is not queued again. A notification that a session fails to take within 5 seconds is lost for that session alone: it keeps its subscriptions and receives the next one, and no other client waits for it.
+
+## Batch conversions
+
+Two tools convert many points as one batch job of the service:
+
+- `convert_points`: `from`, `to`, `points` (at least one, each in the members of `from`, as the `point` of `convert_coordinates`) and `origin`.
+- `convert_file`: `path`, `to`, and optionally `from` and `origin`. The file declares its frame; a `from` that differs is an error.
+
+`origin`, an LLH point, is required when either frame is `enu`, the file's included. The tools check it before they create a job: before reading the file when the call names `enu` in `from` or `to`, and right after parsing it when only the file's columns reveal ENU.
+
+How a call is answered depends on the client:
+
+- **2026-07-28 with the Tasks extension** (`io.modelcontextprotocol/tasks` in its capabilities): the call answers at once with a task whose `taskId` is the job's id, `status` `working`, `statusMessage` "Queued", `ttlMs` null and `pollIntervalMs` from `[tasks] poll_interval_ms`. `tasks/get` reads the job: `working` with "Converted N of M points", "point" when M is 1, while it runs, then `completed` with the tool result, also for a failed job, whose result is an `isError` one; a cancelled job is `cancelled`. `tasks/cancel` cancels the job and leaves a finished one as it is; `tasks/update` changes nothing. An id that is no job's is `-32602`. The service keeps the jobs, so a task outlives a restart of the server.
+- **Any other client**, 2025-11-25 or 2026-07-28 without the extension: the call answers when the job ends. While the job runs, a request with a progress token receives `notifications/progress` with `progress` the converted points, `total` the job's points and "Converted N of M points"; over Streamable HTTP they arrive on the request's own response stream, before the result. The server follows the job through the service's event stream, and reads the job every `[tasks] poll_interval_ms` while the stream is down or after it resets. Cancelling the call, with `notifications/cancelled` or by closing the HTTP response, cancels the job, even while a progress notification waits for a client that stopped reading; so does a failure of the service that ends the call while the job runs.
+
+A completed job answers with the job and, for at most 100 points, the converted points as structured content; a text summary; and `resource_link` items to `location://jobs/{id}/result` and `location://jobs/{id}`. A larger result stays in the service and is read through the first link. A failed or cancelled job answers with an `isError` result and a link to the job.
+
+`convert_file` reads only regular files inside `[files] roots`. A relative path is taken from the server's working directory; the path is canonicalized with every link resolved, so `..` segments and symbolic links cannot leave the roots. A file larger than `[files] max_bytes`, or with more points than `[files] max_points`, is refused. Errors name the problem, and for a path outside the roots the allowed directories, never where the path led.
+
+- `.csv`: a header row whose names, trimmed and in any case, decide the frame: `latitude`, `longitude` and optionally `height` (0 when absent) for `llh`; `x`, `y`, `z` for `ecef`; `east`, `north`, `up` for `enu`. Other columns are ignored, columns of two frames are an error, and quoted fields follow RFC 4180. Blank lines are skipped; an error names the file's line and the column.
+- `.geojson` and `.json`: RFC 7946 GeoJSON, a FeatureCollection, a Feature or a bare geometry. `Point` and `MultiPoint` positions are read in document order as `llh`, longitude first and the height third when given; any other geometry is an error naming the feature's index, and a position that is no pair or triple names the feature and, within a `MultiPoint`, the point, counted from 0.
+
+A point that the service rejects is named the same way, after `path`: ``path: line 7: `latitude`: Too big: expected number to be <=90`` for a CSV file, and `feature 3` or `feature 10, point 1` instead of the line for GeoJSON; `convert_points` names it by its index, as `points[5].latitude`.
+
+The samples in `samples/`, public facts and a synthetic grid:
+
+| File                | Frame  | Points | What it holds                                                            |
+| ------------------- | ------ | ------ | ------------------------------------------------------------------------ |
+| `capitals.csv`      | `llh`  | 40     | Capital cities with `name`, `latitude`, `longitude` and `height`.        |
+| `capitals-ecef.csv` | `ecef` | 40     | The same cities in ECEF, converted once with the service's own geodesy.  |
+| `landmarks.geojson` | `llh`  | 12     | Ten landmarks as `Point` features and one `MultiPoint` of two summits.   |
+| `grid-1000.csv`     | `llh`  | 1000   | A synthetic grid; about 20 seconds at the shipped 20 ms per point.       |
+
+The native binary started from the repository root and the Compose container both resolve `samples/capitals.csv`: the local configuration allows `../samples` relative to its own directory, and Compose mounts `samples/` read-only at `/workspace/samples` with `/workspace` as the container's working directory. The container sees no other host directory.
+
+In Claude Code, which negotiates 2026-07-28 and supports the Tasks extension, ask for a conversion of `samples/grid-1000.csv`: the footer shows one MCP task while the job runs, and `/tasks` lists it with its status message; stopping it there cancels the job. With `MCP_PROTOCOL_NEGOTIATION=legacy` the same request is one call that returns when the job ends.
 
 ## Running from source
 
@@ -279,6 +318,14 @@ The MCP server's `[service]` section names the location service its tools call:
 
 The server opens no connection to the service at startup, so it starts and serves whether or not the service is up. A tool called while the service cannot be reached, or does not answer in time, answers with `isError` and the sentence "The location service is unavailable. Try again shortly."; the next call after the service comes up succeeds.
 
+The MCP server's `[files]` section sets what `convert_file` reads:
+
+- `roots`: the allowed directories, at least one. A relative entry resolves against the directory of the configuration file, so `../samples` reaches the repository's samples from `config/` and from `deploy/`; the Docker file uses `/workspace/samples`. Each root is canonicalized at startup, and one that does not exist, or is not a directory, stops the server with a message naming it.
+- `max_bytes`: the largest file read, 4194304, checked before the file is opened.
+- `max_points`: the most points one file may hold, 10000, the service's own limit.
+
+Its `[tasks]` section has `poll_interval_ms`, 1000: the `pollIntervalMs` of every task and the interval at which a call that waits for its job reads it while the event stream is down. It must be at least 250, the shortest interval Claude Code polls at.
+
 ## Tests
 
 ```bash
@@ -295,7 +342,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources and subscriptions in both protocol eras in-process, with snapshots of the tool and resource template listings, HTTP transport with a listen stream, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources, subscriptions, batch conversions and tasks in both protocol eras in-process, with snapshots of the tool and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -306,6 +353,7 @@ The end-to-end group takes the stack down, then:
 
 - checks that `up.sh` refuses a busy port before it starts building;
 - raises the stack with `up.sh` and checks that both apps report the current `git describe` version, that every published port is bound to 127.0.0.1 and that neither app container runs as root;
+- checks that the MCP container mounts `samples/` read-only, that `convert_file` converts `samples/capitals.csv` through it over Streamable HTTP, and that it refuses a host file outside `samples/`;
 - runs `up.sh` a second time and checks that the database volume survived;
 - stops the stack and checks that both apps exited with status 0;
 - runs `scripts/build.sh`, checks that `deploy/` holds the binary, configuration and `VERSION` and no sources or symbols, and that the packaged binary answers `server/discover` on stdio;
@@ -316,7 +364,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots of the listings are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` and `mcp/crates/location-mcp-server/tests/integration/snapshots/integration__resources__resource_template_listing.snap`. When a listing changes, its test fails and writes the new listing next to it as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`, and `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

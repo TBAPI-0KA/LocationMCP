@@ -5,6 +5,8 @@ use std::{future::Future, sync::Arc, time::Duration};
 use location_client::service::{LocationService, MockLocationService};
 use location_mcp_server::{
 	LocationMcpServer,
+	batch::{Batches, watcher::MockJobWatcher},
+	files::MockFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
 };
 use rmcp::{
@@ -52,8 +54,8 @@ impl Era {
 /// Serves a handler on `service` and `subscriptions` over an in-memory duplex and returns the
 /// client end.
 pub fn spawn_server(
-	service: Arc<dyn LocationService>,
-	subscriptions: Arc<dyn SubscriptionHub>,
+	service: &Arc<dyn LocationService>,
+	subscriptions: &Arc<dyn SubscriptionHub>,
 ) -> tokio::io::DuplexStream {
 	spawn_server_with_buffer(service, subscriptions, 64 * 1024)
 }
@@ -61,19 +63,35 @@ pub fn spawn_server(
 /// [`spawn_server`] over a duplex that holds at most `buffer` bytes each way, so the server's
 /// writes soon wait for a client that stops reading.
 pub fn spawn_server_with_buffer(
-	service: Arc<dyn LocationService>,
-	subscriptions: Arc<dyn SubscriptionHub>,
+	service: &Arc<dyn LocationService>,
+	subscriptions: &Arc<dyn SubscriptionHub>,
 	buffer: usize,
 ) -> tokio::io::DuplexStream {
+	serve(
+		LocationMcpServer::new("dev", service, subscriptions, &unused_batches()),
+		buffer,
+	)
+}
+
+/// Serves `handler` over an in-memory duplex that holds at most `buffer` bytes each way, and
+/// returns the client end.
+pub fn serve(handler: LocationMcpServer, buffer: usize) -> tokio::io::DuplexStream {
 	let (server_io, client_io) = tokio::io::duplex(buffer);
 	tokio::spawn(async move {
-		let running = LocationMcpServer::new("dev", &service, &subscriptions)
-			.serve(server_io)
-			.await?;
+		let running = handler.serve(server_io).await?;
 		running.waiting().await?;
 		anyhow::Ok(())
 	});
 	client_io
+}
+
+/// What the batch tools need, for a test that must not use it: the mocks have no expectations.
+pub fn unused_batches() -> Batches {
+	Batches {
+		files: Arc::new(MockFileAccess::new()),
+		watcher: Arc::new(MockJobWatcher::new()),
+		poll_interval: Duration::from_secs(1),
+	}
 }
 
 /// `handler`, a client of `era`, connected over `io`.
@@ -95,7 +113,8 @@ pub async fn connect_client<H: ClientHandler>(
 
 /// A client of `era` connected to a handler on `service`.
 pub async fn connect(service: Arc<dyn LocationService>, era: Era) -> Client {
-	let io = spawn_server(service, Arc::new(InMemorySubscriptionHub::default()));
+	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
+	let io = spawn_server(&service, &hub);
 	connect_client(io, era, era.client_config()).await
 }
 

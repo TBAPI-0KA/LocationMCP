@@ -5,8 +5,9 @@ use location_client::{
 		ValidationErrorItem,
 	},
 };
-use location_mcp_server::tools::errors::{
-	SERVICE_UNAVAILABLE, Subject, ToolFailure, UNEXPECTED_RESPONSE,
+use location_mcp_server::{
+	files::PointLocation,
+	tools::errors::{SERVICE_UNAVAILABLE, Subject, ToolFailure, UNEXPECTED_RESPONSE},
 };
 use rmcp::model::CallToolResult;
 
@@ -109,6 +110,7 @@ fn a_taken_name_names_the_name() {
 	let subject = Subject {
 		id: Some(ID),
 		name: Some("Eiffel Tower"),
+		..Subject::default()
 	};
 	let error = problem(PLACE_NAME_TAKEN, 409, Vec::new());
 	assert_eq!(
@@ -164,4 +166,67 @@ fn a_failure_is_an_error_result_holding_its_text() {
 		.map(|block| block.as_text().expect("text").text.as_str())
 		.collect();
 	assert_eq!(texts, ["origin: required"]);
+}
+
+#[test]
+fn a_point_of_a_file_is_named_by_path_and_its_place_in_the_file() {
+	let file = [
+		PointLocation::Line(2),
+		PointLocation::Feature(3),
+		PointLocation::MultiPoint {
+			feature: 4,
+			point: 1,
+		},
+	];
+	let subject = Subject {
+		file: Some(&file),
+		..Subject::default()
+	};
+	let error = problem(
+		VALIDATION_ERROR,
+		400,
+		vec![
+			invalid(
+				"Too big: expected number to be <=90",
+				pointer("#/points/0/latitude"),
+			),
+			invalid(
+				"Too small: expected number to be >=-180",
+				pointer("#/points/2/longitude"),
+			),
+			invalid("Invalid input", pointer("#/points/1")),
+			invalid(
+				"Too big: expected array to have <=2 items",
+				pointer("#/points"),
+			),
+			invalid(
+				"Too big: expected number to be <=90",
+				pointer("#/origin/latitude"),
+			),
+		],
+	);
+	assert_eq!(
+		text(&error, subject),
+		"path: line 2: `latitude`: Too big: expected number to be <=90\n\
+		 path: feature 4, point 1: `longitude`: Too small: expected number to be >=-180\n\
+		 path: feature 3: Invalid input\n\
+		 path: Too big: expected array to have <=2 items\n\
+		 origin.latitude: Too big: expected number to be <=90"
+	);
+}
+
+#[test]
+fn points_given_in_the_call_are_named_by_their_index() {
+	let error = problem(
+		VALIDATION_ERROR,
+		400,
+		vec![invalid(
+			"Too big: expected number to be <=90",
+			pointer("#/points/5/latitude"),
+		)],
+	);
+	assert_eq!(
+		text(&error, Subject::default()),
+		"points[5].latitude: Too big: expected number to be <=90"
+	);
 }

@@ -18,7 +18,7 @@ use location_client::{
 	events::{EventPayload, ServiceEvent},
 	feed::{FeedSignal, FeedSubscription, MockEventFeed},
 	places::Place,
-	service::MockLocationService,
+	service::{LocationService, MockLocationService},
 };
 use location_mcp_server::subscriptions::{
 	ListenerId, Listening, NotificationTarget, SessionId, SubscriptionHub,
@@ -103,8 +103,8 @@ impl Stage {
 
 	fn server(&self) -> tokio::io::DuplexStream {
 		spawn_server(
-			Arc::new(MockLocationService::new()),
-			Arc::clone(&self.hub) as Arc<dyn SubscriptionHub>,
+			&(Arc::new(MockLocationService::new()) as Arc<dyn LocationService>),
+			&(Arc::clone(&self.hub) as Arc<dyn SubscriptionHub>),
 		)
 	}
 
@@ -315,11 +315,14 @@ impl SubscriptionHub for ChangingWhileAcknowledged {
 
 #[tokio::test]
 async fn a_change_while_a_stream_is_acknowledged_reaches_it() {
-	let hub = Arc::new(ChangingWhileAcknowledged(
+	let hub: Arc<dyn SubscriptionHub> = Arc::new(ChangingWhileAcknowledged(
 		InMemorySubscriptionHub::default(),
 		AtomicBool::new(false),
 	));
-	let server = spawn_server(Arc::new(MockLocationService::new()), hub);
+	let server = spawn_server(
+		&(Arc::new(MockLocationService::new()) as Arc<dyn LocationService>),
+		&hub,
+	);
 	let client = connect_client(server, Era::Modern, Era::Modern.client_config()).await;
 	let filter = SubscriptionFilter::builder()
 		.resource_subscription(PLACE_URI)
@@ -357,8 +360,8 @@ async fn a_stalled_listener_has_its_stream_ended_and_the_others_keep_receiving()
 	// A raw client on a 64-byte pipe that stops reading after the acknowledgement, so the
 	// server cannot finish writing the next notification to it.
 	let (reader, mut writer) = tokio::io::split(spawn_server_with_buffer(
-		Arc::new(MockLocationService::new()),
-		Arc::clone(&stage.hub) as Arc<dyn SubscriptionHub>,
+		&(Arc::new(MockLocationService::new()) as Arc<dyn LocationService>),
+		&(Arc::clone(&stage.hub) as Arc<dyn SubscriptionHub>),
 		64,
 	));
 	let mut stalled = BufReader::new(reader).lines();

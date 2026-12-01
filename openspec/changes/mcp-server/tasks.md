@@ -12,7 +12,7 @@
 
 ## 4. Commit "Add batch conversions" — archives `add-batch-conversions`
 
-- [ ] 4.1 Implement `add-batch-conversions` and archive it
+- [x] 4.1 Implement `add-batch-conversions` and archive it
 
 ## 5. Commit "Add MCP prompts" — archives `add-mcp-prompts`
 

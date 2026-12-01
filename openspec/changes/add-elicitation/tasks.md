@@ -13,7 +13,7 @@
 ## 3. Tools
 
 - [ ] 3.1 `convert_coordinates`: ask for the origin through `resolve_origin`; the handler takes the context, the state and the input responses
-- [ ] 3.2 `convert_points` and `convert_file`: ask before reading the file or creating the job; an integration test that the task exists only after the answer
+- [ ] 3.2 `convert_points` and `convert_file`: ask before creating the job, and before reading the file when the call names `enu` (right after parsing when only the file reveals ENU); an integration test that the task exists only after the answer
 - [ ] 3.3 `delete_place`: read the place, ask, delete on confirmation; the output becomes `{deleted, place}`; unit tests against a mocked service for confirmed, declined, canceled, unknown id and no elicitation
 - [ ] 3.4 Update the tool listing snapshot for the `delete_place` output schema
 
