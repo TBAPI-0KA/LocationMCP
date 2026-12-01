@@ -16,7 +16,7 @@
 
 ## 5. Commit "Add MCP prompts" — archives `add-mcp-prompts`
 
-- [ ] 5.1 Implement `add-mcp-prompts` and archive it
+- [x] 5.1 Implement `add-mcp-prompts` and archive it
 
 ## 6. Commit "Add elicitation" — archives `add-elicitation`
 

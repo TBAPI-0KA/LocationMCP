@@ -30,6 +30,9 @@ pub trait FileAccess: Send + Sync {
 	/// See [`FileError`].
 	async fn read_points(&self, path: &str) -> Result<FilePoints, FileError>;
 
+	/// The server's working directory, canonical, which relative paths are taken from.
+	fn working_dir(&self) -> PathBuf;
+
 	/// The regular files in the allowed directories and in their subdirectories down to `depth`
 	/// levels, as canonical paths in order; `depth` 0 lists a directory's own files only. Links are
 	/// not followed.

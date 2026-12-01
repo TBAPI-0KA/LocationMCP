@@ -64,8 +64,11 @@ pub async fn complete(
 	)))
 }
 
-/// The first [`SCAN_LIMIT`] places, a page at a time.
-async fn scan(service: &dyn LocationService) -> Result<Vec<Place>, ServiceError> {
+/// The first [`SCAN_LIMIT`] places, a page at a time; the place arguments of the prompts use it too.
+///
+/// # Errors
+/// See [`ServiceError`].
+pub async fn scan(service: &dyn LocationService) -> Result<Vec<Place>, ServiceError> {
 	let mut places = Vec::new();
 	let mut cursor = None;
 	loop {

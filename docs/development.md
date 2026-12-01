@@ -248,6 +248,30 @@ The native binary started from the repository root and the Compose container bot
 
 In Claude Code, which negotiates 2026-07-28 and supports the Tasks extension, ask for a conversion of `samples/grid-1000.csv`: the footer shows one MCP task while the job runs, and `/tasks` lists it with its status message; stopping it there cancels the job. With `MCP_PROTOCOL_NEGOTIATION=legacy` the same request is one call that returns when the job ends.
 
+## Prompts
+
+Three prompts start common tasks from a host's prompt menu. Prompt arguments are single tokens, so places are given by id, which completion finds by name; the messages are the same in both protocol eras.
+
+| Prompt           | Arguments                                              | What it asks the model to do                                                                                                                       |
+| ---------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `convert-file`   | `path`, `to` (`llh`, `ecef` or `enu`)                  | Convert the file with `convert_file` and summarize the result: the point count, the extent and a few converted points.                             |
+| `explore-place`  | `place` (an id), `radius` (meters, 10000 when omitted) | Find the saved places within the radius with `find_nearby_places` and describe them with their distances and bearings. The place is embedded.    |
+| `compare-places` | `from`, `to` (ids)                                     | Measure the distance with the three methods of `measure_distance` and explain the differences. Both places are embedded as `location://places/{id}`. |
+
+`prompts/get` reads each place through the service, which is also what embeds it. A missing argument, an unknown place, a `to` that is no frame and a `radius` that is not a number above 0 and at most 21,000,000 are `-32602` errors that name the argument; an unreachable service is `-32603` with a fixed message. `convert-file` does not open the file: `convert_file` checks the path when the model calls it. For 2026-07-28 clients `prompts/list` carries `ttlMs` 300000 and `cacheScope` `public`.
+
+`completion/complete` completes `to` with the frames and `radius` with 1000, 5000, 10000 and 50000, and the place arguments with ids, matched by id or name as for `location://places/{id}`. It completes `path` with the `.csv`, `.geojson` and `.json` files under the `[files] roots` directories, at most 3 directory levels deep, as the path `convert_file` accepts: relative to the server's working directory when the file lies under it, absolute otherwise. Every completion is filtered by the typed prefix and holds at most 100 values.
+
+In Claude Code the prompts are slash commands named after their server, listed as `/location:convert-file (MCP)` or `/location-stdio:convert-file (MCP)`. Typed or pasted, that whole name runs the prompt, `(MCP)` included, and so does `/mcp__location__convert-file`; without `(MCP)` it is an unknown command. The arguments follow, separated by whitespace, in the order the prompt lists them:
+
+```text
+/location:convert-file (MCP) samples/capitals.csv ecef
+/location:explore-place (MCP) 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90 5000
+/location:compare-places (MCP) 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91
+```
+
+Ask for `list_places` first to get ids. Claude Code documents no argument completion, so the integration tests cover it in both protocol eras.
+
 ## Running from source
 
 The service needs the Compose database, and both apps use the same ports as their containers. If the stack is up, stop just its app containers; otherwise start just PostgreSQL:
@@ -342,7 +366,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources, subscriptions, batch conversions and tasks in both protocol eras in-process, with snapshots of the tool and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources, subscriptions, batch conversions, tasks and prompts in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -364,7 +388,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`, and `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

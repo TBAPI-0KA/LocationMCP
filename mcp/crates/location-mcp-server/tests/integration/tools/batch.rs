@@ -668,7 +668,7 @@ async fn an_enu_file_without_origin_is_refused_once_parsed_and_creates_no_job() 
 fn samples() -> Arc<dyn FileAccess> {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../samples");
 	let root = dunce::canonicalize(root).expect("the repository's samples");
-	Arc::new(FsFileAccess::new(vec![root], 4_194_304, 10_000))
+	Arc::new(FsFileAccess::new(vec![root], 4_194_304, 10_000).expect("file access"))
 }
 
 /// The path of a sample relative to the tests' working directory, the crate's directory.

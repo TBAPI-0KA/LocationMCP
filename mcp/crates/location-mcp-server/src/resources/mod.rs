@@ -234,7 +234,7 @@ fn place_description(place: &Place) -> String {
 }
 
 /// The service's JSON of a DTO it answered; plain data always serializes.
-fn to_json(value: &impl Serialize) -> String {
+pub(crate) fn to_json(value: &impl Serialize) -> String {
 	serde_json::to_string(value).expect("a DTO of the service serializes to JSON")
 }
 

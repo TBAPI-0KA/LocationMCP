@@ -2,6 +2,7 @@
 
 pub mod batch;
 pub mod files;
+pub mod prompts;
 pub mod resources;
 pub mod subscriptions;
 pub mod tools;
@@ -16,19 +17,25 @@ use std::{
 use location_client::service::LocationService;
 use rmcp::{
 	ErrorData, Peer, RoleServer, ServerHandler,
-	handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
+	handler::server::{
+		prompt::PromptContext,
+		router::{prompt::PromptRouter, tool::ToolRouter},
+		tool::ToolCallContext,
+	},
 	model::{
 		CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams,
-		CompleteRequestParams, CompleteResult, DiscoverResult, GetTaskParams, GetTaskResult,
-		Implementation, InitializeRequestParams, InitializeResult, ListResourceTemplatesResult,
-		ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-		ReadResourceResponse, ServerCapabilities, ServerConfig, SubscribeRequestParams,
-		SubscriptionFilter, UnsubscribeRequestParams, UpdateTaskParams,
+		CompleteRequestParams, CompleteResult, DiscoverResult, GetPromptRequestParams,
+		GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, InitializeRequestParams,
+		InitializeResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
+		ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+		ServerCapabilities, ServerConfig, SubscribeRequestParams, SubscriptionFilter,
+		UnsubscribeRequestParams, UpdateTaskParams,
 	},
 	service::{MaybeSendFuture, RequestContext, SubscriptionContext},
 };
 
 use batch::Batches;
+use files::FileAccess;
 use resources::uri::ResourceUri;
 use subscriptions::{SessionId, SubscriptionHub, accepted_filter};
 
@@ -70,7 +77,7 @@ gets a task to poll; any other gets the result when the job ends, with progress 
 A failed call answers with a short text that names the argument to correct.";
 
 /// How long a 2026-07-28 client may cache a result that changes only with the build: discovery
-/// and the tool and resource template listings.
+/// and the tool, prompt and resource template listings.
 pub const LISTING_TTL_MS: u64 = 300_000;
 /// How long a 2026-07-28 client may cache live data, the resource listing and reads: not at all.
 pub const LIVE_TTL_MS: u64 = 0;
@@ -82,8 +89,11 @@ pub const LIVE_TTL_MS: u64 = 0;
 pub struct LocationMcpServer {
 	version: String,
 	tools: Arc<ToolRouter<Self>>,
+	prompts: Arc<PromptRouter<Self>>,
 	service: Arc<dyn LocationService>,
 	subscriptions: Arc<dyn SubscriptionHub>,
+	/// The coordinate files the path of `convert-file` completes from.
+	files: Arc<dyn FileAccess>,
 	/// The interval tasks suggest to poll at.
 	poll_interval: Duration,
 	session: SessionSlot,
@@ -108,8 +118,10 @@ impl LocationMcpServer {
 					+ tools::places::router(service)
 					+ tools::batch::router(service, batches),
 			),
+			prompts: Arc::new(prompts::router(service)),
 			service: Arc::clone(service),
 			subscriptions: Arc::clone(subscriptions),
+			files: Arc::clone(&batches.files),
 			poll_interval: batches.poll_interval,
 			session: SessionSlot::default(),
 			listens: PendingListens::default(),
@@ -204,6 +216,7 @@ impl ServerHandler for LocationMcpServer {
 	fn get_info(&self) -> ServerConfig {
 		let capabilities = ServerCapabilities::builder()
 			.enable_completions()
+			.enable_prompts()
 			.enable_resources()
 			.enable_resources_subscribe()
 			.enable_resources_list_changed()
@@ -260,6 +273,33 @@ impl ServerHandler for LocationMcpServer {
 	) -> Result<CallToolResponse, ErrorData> {
 		self.tools
 			.call(ToolCallContext::new(self, request, context))
+			.await
+	}
+
+	fn list_prompts(
+		&self,
+		_request: Option<PaginatedRequestParams>,
+		_context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + MaybeSendFuture + '_ {
+		ready(Ok(ListPromptsResult::with_all_items(
+			self.prompts.list_all(),
+		)
+		.with_ttl_ms(LISTING_TTL_MS)
+		.with_cache_scope(CacheScope::Public)))
+	}
+
+	async fn get_prompt(
+		&self,
+		request: GetPromptRequestParams,
+		context: RequestContext<RoleServer>,
+	) -> Result<GetPromptResponse, ErrorData> {
+		self.prompts
+			.get_prompt(PromptContext::new(
+				self,
+				request.name,
+				request.arguments,
+				context,
+			))
 			.await
 	}
 
@@ -331,7 +371,16 @@ impl ServerHandler for LocationMcpServer {
 		request: CompleteRequestParams,
 		_context: RequestContext<RoleServer>,
 	) -> Result<CompleteResult, ErrorData> {
-		resources::completion::complete(self.service.as_ref(), &request).await
+		let Some(prompt) = request.r#ref.as_prompt_name() else {
+			return resources::completion::complete(self.service.as_ref(), &request).await;
+		};
+		prompts::completion::complete(
+			self.service.as_ref(),
+			self.files.as_ref(),
+			prompt,
+			&request.argument,
+		)
+		.await
 	}
 
 	/// Also notes the hub's position, before rmcp acknowledges the stream.

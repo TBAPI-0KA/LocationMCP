@@ -83,7 +83,7 @@ impl Cli {
 				let shutdown = shutdown::on_signal()?;
 				let feed = event_feed(&config.service, &shutdown)?;
 				let subscriptions = subscription_hub(feed.as_ref());
-				let batches = batches(&config, &service, &feed);
+				let batches = batches(&config, &service, &feed)?;
 				let handler = LocationMcpServer::new(&version, &service, &subscriptions, &batches);
 				match transport {
 					Transport::Stdio => stdio::serve(&version, handler, shutdown).await,
@@ -139,19 +139,22 @@ fn batches(
 	config: &Config,
 	service: &Arc<dyn LocationService>,
 	feed: &Arc<dyn EventFeed>,
-) -> Batches {
+) -> anyhow::Result<Batches> {
 	let poll_interval = config.tasks.poll_interval();
-	Batches {
-		files: Arc::new(FsFileAccess::new(
-			config.files.roots.clone(),
-			config.files.max_bytes,
-			config.files.max_points,
-		)),
+	Ok(Batches {
+		files: Arc::new(
+			FsFileAccess::new(
+				config.files.roots.clone(),
+				config.files.max_bytes,
+				config.files.max_points,
+			)
+			.context("resolving the working directory")?,
+		),
 		watcher: Arc::new(FeedJobWatcher::new(
 			Arc::clone(service),
 			Arc::clone(feed),
 			poll_interval,
 		)),
 		poll_interval,
-	}
+	})
 }

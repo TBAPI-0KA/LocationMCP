@@ -42,7 +42,7 @@ impl Tree {
 	}
 
 	fn access(&self) -> FsFileAccess {
-		FsFileAccess::new(vec![self.root.clone()], MAX_BYTES, MAX_POINTS)
+		FsFileAccess::new(vec![self.root.clone()], MAX_BYTES, MAX_POINTS).expect("file access")
 	}
 }
 
@@ -258,7 +258,7 @@ async fn candidates_are_the_regular_files_down_to_the_depth() {
 fn samples() -> FsFileAccess {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../samples");
 	let root = dunce::canonicalize(root).expect("the repository's samples");
-	FsFileAccess::new(vec![root.clone()], 4_194_304, 10_000)
+	FsFileAccess::new(vec![root.clone()], 4_194_304, 10_000).expect("file access")
 }
 
 fn sample(name: &str) -> String {
@@ -296,4 +296,13 @@ fn pathdiff(path: &Path, base: &Path) -> String {
 		relative.push(component);
 	}
 	relative.to_str().expect("a UTF-8 path").to_owned()
+}
+
+#[test]
+fn the_working_directory_is_the_canonical_current_directory() {
+	let access = samples();
+	assert_eq!(
+		access.working_dir(),
+		dunce::canonicalize(".").expect("a working directory")
+	);
 }

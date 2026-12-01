@@ -2,7 +2,7 @@
 
 use std::{
 	fs::File,
-	io::Read,
+	io::{self, Read},
 	path::{Component, Path, PathBuf},
 	sync::Arc,
 };
@@ -22,17 +22,22 @@ pub struct FsFileAccess {
 	roots: Arc<[PathBuf]>,
 	max_bytes: u64,
 	max_points: usize,
+	working_dir: PathBuf,
 }
 
 impl FsFileAccess {
-	/// `roots` are canonical directories, as the configuration yields them.
-	#[must_use]
-	pub fn new(roots: Vec<PathBuf>, max_bytes: u64, max_points: usize) -> Self {
-		Self {
+	/// `roots` are canonical directories, as the configuration yields them. The working directory is
+	/// resolved here, once.
+	///
+	/// # Errors
+	/// When the working directory cannot be resolved.
+	pub fn new(roots: Vec<PathBuf>, max_bytes: u64, max_points: usize) -> io::Result<Self> {
+		Ok(Self {
 			roots: roots.into(),
 			max_bytes,
 			max_points,
-		}
+			working_dir: dunce::canonicalize(".")?,
+		})
 	}
 
 	fn read(&self, path: &str, roots: &[PathBuf]) -> Result<FilePoints, FileError> {
@@ -65,6 +70,10 @@ impl FileAccess for FsFileAccess {
 		tokio::task::spawn_blocking(move || access.read(&path, &access.roots))
 			.await
 			.map_err(|_| FileError::Unreadable)?
+	}
+
+	fn working_dir(&self) -> PathBuf {
+		self.working_dir.clone()
 	}
 
 	async fn candidates(&self, depth: usize) -> Vec<PathBuf> {
