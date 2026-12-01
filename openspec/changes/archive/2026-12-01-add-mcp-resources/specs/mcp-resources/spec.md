@@ -142,7 +142,7 @@ The server SHALL declare the `resources` capability with `subscribe` and `listCh
 
 ### Requirement: Subscriptions for 2026-07-28 clients
 
-For 2026-07-28 clients the server SHALL honor `subscriptions/listen` for `resourcesListChanged` and for `resourceSubscriptions` whose URIs match one of the three templates. It SHALL acknowledge only the honored subset, leaving out other URIs, `toolsListChanged` and `promptsListChanged`, SHALL tag every notification with the subscription id, and SHALL keep the stream until the client cancels or disconnects.
+For 2026-07-28 clients the server SHALL honor `subscriptions/listen` for `resourcesListChanged` and for `resourceSubscriptions` whose URIs match a template, SHALL acknowledge only that subset and SHALL tag every notification with the subscription id. It SHALL keep the stream until the client cancels or disconnects, or until a notification is not delivered within the per-listener send timeout; then it SHALL drop the listener and end the stream with the `subscriptions/listen` result.
 
 #### Scenario: Acknowledgement
 
@@ -164,6 +164,16 @@ For 2026-07-28 clients the server SHALL honor `subscriptions/listen` for `resour
 - **WHEN** a client cancels its listen stream and the resource then changes
 - **THEN** the client receives no further notification
 
+#### Scenario: Stalled listener
+
+- **WHEN** a listener does not accept a notification within the send timeout
+- **THEN** its stream ends with the `subscriptions/listen` result, and the other listeners keep receiving notifications
+
+#### Scenario: Change during the acknowledgement
+
+- **WHEN** a place a client listens for is updated while the server acknowledges the stream
+- **THEN** the client receives `notifications/resources/updated` for that URI after the acknowledgement
+
 ### Requirement: Subscriptions for earlier revisions
 
 For clients of earlier revisions the server SHALL support `resources/subscribe` and `resources/unsubscribe` per session, SHALL send `notifications/resources/updated` for the URIs a session subscribed to, and SHALL send `notifications/resources/list_changed` to every session. It SHALL stop sending to a session that is closed.
@@ -182,6 +192,25 @@ For clients of earlier revisions the server SHALL support `resources/subscribe` 
 
 - **WHEN** a legacy client unsubscribes from a place's URI and the place is updated
 - **THEN** the client receives no `updated` for it
+
+#### Scenario: Missed notification
+
+- **WHEN** a legacy session does not accept a notification within the send timeout
+- **THEN** it still receives the next notification, and its subscriptions remain
+
+### Requirement: Delivery to each client
+
+The server SHALL send each client's notifications from a queue of its own, in order and one at a time, so that a client slow to take them delays no other. A notification still waiting for a client SHALL NOT be queued for it again, so that changes to a URI, or to the list, while its notification waits reach the client as one.
+
+#### Scenario: Slow client
+
+- **WHEN** one client stops taking notifications, and a place another client follows is updated
+- **THEN** the other client receives the update without waiting for the first
+
+#### Scenario: Changes while behind
+
+- **WHEN** a place changes three times while a client's update for it is still waiting
+- **THEN** the client receives one update for that place
 
 ### Requirement: Change notifications from service events
 

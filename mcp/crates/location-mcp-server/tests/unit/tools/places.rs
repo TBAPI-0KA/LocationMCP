@@ -8,8 +8,9 @@ use location_client::{
 	problems::{ABOUT_BLANK, PLACE_NAME_TAKEN, ProblemDetails},
 	service::MockLocationService,
 };
-use location_mcp_server::tools::places::{
-	create_place, delete_place, find_nearby_places, list_places, update_place,
+use location_mcp_server::tools::{
+	LinkedPlaces,
+	places::{create_place, delete_place, find_nearby_places, list_places, update_place},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -272,4 +273,47 @@ async fn a_deletion_that_loses_a_race_names_the_id() {
 		.await
 		.expect_err("deleted in between");
 	assert_eq!(failure.text(), format!("No place with id `{ID}`."));
+}
+
+fn arc_de_triomphe() -> Place {
+	Place {
+		id: "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91".to_owned(),
+		name: "Arc de Triomphe".to_owned(),
+		..eiffel_tower()
+	}
+}
+
+#[test]
+fn a_created_or_updated_place_links_itself() {
+	let place = eiffel_tower();
+	assert_eq!(place.linked_places(), [&place]);
+}
+
+#[test]
+fn a_page_links_each_of_its_places() {
+	let page = PlaceList {
+		items: vec![eiffel_tower(), arc_de_triomphe()],
+		next_cursor: Some("MDE5N2YzYTI".to_owned()),
+	};
+	assert_eq!(page.linked_places(), [&page.items[0], &page.items[1]]);
+}
+
+#[test]
+fn a_nearby_search_links_each_place_found() {
+	let found = NearbyPlaceList {
+		items: vec![
+			NearbyPlace {
+				place: eiffel_tower(),
+				distance: 10.0,
+			},
+			NearbyPlace {
+				place: arc_de_triomphe(),
+				distance: 2000.0,
+			},
+		],
+	};
+	assert_eq!(
+		found.linked_places(),
+		[&found.items[0].place, &found.items[1].place]
+	);
 }

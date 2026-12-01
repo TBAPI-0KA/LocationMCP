@@ -20,7 +20,6 @@ use hyper_util::{
 	server::graceful::GracefulShutdown,
 	service::TowerToHyperService,
 };
-use location_client::service::LocationService;
 use location_mcp_server::LocationMcpServer;
 use rmcp::transport::streamable_http_server::{
 	StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -30,11 +29,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::HttpConfig;
 
-/// Builds the router; cancelling `shutdown` closes the MCP sessions and their streams.
+/// Builds the router, serving clones of `handler`; cancelling `shutdown` closes the MCP sessions
+/// and their streams.
 pub fn router(
 	config: &HttpConfig,
 	version: &str,
-	service: &Arc<dyn LocationService>,
+	handler: LocationMcpServer,
 	shutdown: &CancellationToken,
 ) -> Router {
 	let mcp_config = StreamableHttpServerConfig::default()
@@ -45,7 +45,6 @@ pub fn router(
 		.with_max_request_body_bytes(config.max_body_bytes)
 		.with_cancellation_token(shutdown.child_token());
 	// Stateless requests call the factory each time, so it clones one prebuilt handler.
-	let handler = LocationMcpServer::new(version, service);
 	let mcp: StreamableHttpService<LocationMcpServer, LocalSessionManager> =
 		StreamableHttpService::new(
 			move || Ok(handler.clone()),

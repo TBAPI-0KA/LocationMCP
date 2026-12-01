@@ -877,14 +877,20 @@ name = "location-mcp-server"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "futures",
  "insta",
  "location-client",
+ "location-mcp-server",
+ "mockall",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "thiserror",
  "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

@@ -7,15 +7,16 @@ pub mod places;
 
 use std::sync::Arc;
 
-use location_client::service::LocationService;
+use location_client::{places::Place, service::LocationService};
 use rmcp::{
-	handler::server::{router::tool::ToolRoute, wrapper::Json},
-	model::{CallToolResult, JsonObject, Tool, ToolAnnotations},
+	ErrorData,
+	handler::server::router::tool::ToolRoute,
+	model::{CallToolResult, ContentBlock, JsonObject, Resource, Tool, ToolAnnotations},
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::LocationMcpServer;
+use crate::{LocationMcpServer, resources::place_link};
 use errors::ToolFailure;
 
 /// What a tool does to the service's data, which fixes its annotations. No tool reaches beyond the
@@ -54,6 +55,12 @@ struct Definition {
 	effect: Effect,
 }
 
+/// An output that holds saved places: its result links each of them as a resource.
+pub trait LinkedPlaces {
+	/// The places to link, in the order of the output.
+	fn linked_places(&self) -> Vec<&Place>;
+}
+
 /// The route of a tool whose handler `run` takes the arguments as an `A` and answers an `O`.
 ///
 /// The input and output schemas are those of `A` and `O`, so the schema a client sees and the type
@@ -63,6 +70,39 @@ fn route<A, O, F, Fut>(
 	definition: &Definition,
 	service: &Arc<dyn LocationService>,
 	run: F,
+) -> ToolRoute<LocationMcpServer>
+where
+	A: DeserializeOwned + JsonSchema + Send + 'static,
+	O: Serialize + JsonSchema + Send + 'static,
+	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
+	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
+{
+	build_route(definition, service, run, |_| Vec::new())
+}
+
+/// [`route`] for a tool whose output holds saved places: its result also carries a
+/// `resource_link` per place, after the text.
+fn linked_route<A, O, F, Fut>(
+	definition: &Definition,
+	service: &Arc<dyn LocationService>,
+	run: F,
+) -> ToolRoute<LocationMcpServer>
+where
+	A: DeserializeOwned + JsonSchema + Send + 'static,
+	O: LinkedPlaces + Serialize + JsonSchema + Send + 'static,
+	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
+	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
+{
+	build_route(definition, service, run, |output: &O| {
+		output.linked_places().into_iter().map(place_link).collect()
+	})
+}
+
+fn build_route<A, O, F, Fut>(
+	definition: &Definition,
+	service: &Arc<dyn LocationService>,
+	run: F,
+	links: fn(&O) -> Vec<Resource>,
 ) -> ToolRoute<LocationMcpServer>
 where
 	A: DeserializeOwned + JsonSchema + Send + 'static,
@@ -83,9 +123,24 @@ where
 				Ok(arguments) => run(service, arguments).await,
 				Err(failure) => Err(failure),
 			};
-			outcome.map(Json).map_err(CallToolResult::from)
+			match outcome {
+				Ok(output) => success(&output, links(&output)),
+				Err(failure) => Ok(CallToolResult::from(failure)),
+			}
 		}
 	})
+}
+
+/// `output` as structured content and as its text copy, followed by `links`.
+fn success<O: Serialize>(output: &O, links: Vec<Resource>) -> Result<CallToolResult, ErrorData> {
+	let value = serde_json::to_value(output).map_err(|_| {
+		ErrorData::internal_error("The tool's output could not be serialized.", None)
+	})?;
+	let mut result = CallToolResult::structured(value);
+	result
+		.content
+		.extend(links.into_iter().map(ContentBlock::resource_link));
+	Ok(result)
 }
 
 /// Reads a tool's arguments. A failure names the member: a missing or unknown one by its name, a

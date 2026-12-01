@@ -11,9 +11,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 
 use super::{
-	Definition, Effect,
+	Definition, Effect, LinkedPlaces,
 	errors::{Subject, ToolFailure},
-	route,
+	linked_route, route,
 };
 use crate::LocationMcpServer;
 
@@ -25,10 +25,15 @@ const DEFAULT_LIMIT: u32 = 50;
 #[must_use]
 pub fn router(service: &Arc<dyn LocationService>) -> ToolRouter<LocationMcpServer> {
 	ToolRouter::new()
-		.with_route(route(&LIST_PLACES, service, list_places))
-		.with_route(route(&FIND_NEARBY_PLACES, service, find_nearby_places))
-		.with_route(route(&CREATE_PLACE, service, create_place))
-		.with_route(route(&UPDATE_PLACE, service, update_place))
+		.with_route(linked_route(&LIST_PLACES, service, list_places))
+		.with_route(linked_route(
+			&FIND_NEARBY_PLACES,
+			service,
+			find_nearby_places,
+		))
+		.with_route(linked_route(&CREATE_PLACE, service, create_place))
+		.with_route(linked_route(&UPDATE_PLACE, service, update_place))
+		// The place is gone, so its result links nothing.
 		.with_route(route(&DELETE_PLACE, service, delete_place))
 }
 
@@ -303,4 +308,25 @@ pub async fn delete_place(
 	let place = service.get_place(id).await.map_err(fail)?;
 	service.delete_place(id).await.map_err(fail)?;
 	Ok(place)
+}
+
+/// `create_place` and `update_place` link the place they return.
+impl LinkedPlaces for Place {
+	fn linked_places(&self) -> Vec<&Place> {
+		vec![self]
+	}
+}
+
+/// `list_places` links every place of the page.
+impl LinkedPlaces for PlaceList {
+	fn linked_places(&self) -> Vec<&Place> {
+		self.items.iter().collect()
+	}
+}
+
+/// `find_nearby_places` links every place it found.
+impl LinkedPlaces for NearbyPlaceList {
+	fn linked_places(&self) -> Vec<&Place> {
+		self.items.iter().map(|item| &item.place).collect()
+	}
 }

@@ -1,19 +1,31 @@
 //! The MCP surface of Location MCP: the handler both transports and the tests serve.
 
+pub mod resources;
+pub mod subscriptions;
 pub mod tools;
 
-use std::{future::ready, sync::Arc};
+use std::{
+	fmt,
+	future::ready,
+	sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+};
 
 use location_client::service::LocationService;
 use rmcp::{
-	ErrorData, RoleServer, ServerHandler,
+	ErrorData, Peer, RoleServer, ServerHandler,
 	handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
 	model::{
-		CacheScope, CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation,
-		ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+		CacheScope, CallToolRequestParams, CallToolResponse, CompleteRequestParams, CompleteResult,
+		DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
+		ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+		ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
+		SubscribeRequestParams, SubscriptionFilter, UnsubscribeRequestParams,
 	},
-	service::{MaybeSendFuture, RequestContext},
+	service::{MaybeSendFuture, RequestContext, SubscriptionContext},
 };
+
+use resources::uri::ResourceUri;
+use subscriptions::{SessionId, SubscriptionHub, accepted_filter};
 
 /// Name the server reports to clients of both protocol eras.
 pub const SERVER_NAME: &str = "location-mcp";
@@ -46,36 +58,153 @@ unique regardless of case; ids come from the other place tools.
 A failed call answers with a short text that names the argument to correct.";
 
 /// How long a 2026-07-28 client may cache a result that changes only with the build: discovery
-/// and the tool listing.
+/// and the tool and resource template listings.
 pub const LISTING_TTL_MS: u64 = 300_000;
+/// How long a 2026-07-28 client may cache live data, the resource listing and reads: not at all.
+pub const LIVE_TTL_MS: u64 = 0;
 
 /// MCP handler; one instance per legacy session, or a clone per stateless request. The clones
-/// share what the handler holds.
-#[derive(Debug, Clone)]
+/// share what the handler holds, except the legacy session an instance serves and the listen
+/// streams it is registering.
+#[derive(Clone)]
 pub struct LocationMcpServer {
 	version: String,
 	tools: Arc<ToolRouter<Self>>,
+	service: Arc<dyn LocationService>,
+	subscriptions: Arc<dyn SubscriptionHub>,
+	session: SessionSlot,
+	listens: PendingListens,
 }
 
 impl LocationMcpServer {
 	/// `version` is the commit the build records, or `dev`; `service` is the location service the
-	/// tools call.
+	/// tools and resources call; `subscriptions` holds the listeners of change notifications.
 	#[must_use]
-	pub fn new(version: impl Into<String>, service: &Arc<dyn LocationService>) -> Self {
+	pub fn new(
+		version: impl Into<String>,
+		service: &Arc<dyn LocationService>,
+		subscriptions: &Arc<dyn SubscriptionHub>,
+	) -> Self {
 		Self {
 			version: version.into(),
 			tools: Arc::new(tools::geodesy::router(service) + tools::places::router(service)),
+			service: Arc::clone(service),
+			subscriptions: Arc::clone(subscriptions),
+			session: SessionSlot::default(),
+			listens: PendingListens::default(),
 		}
+	}
+
+	/// The legacy session this instance serves, registered with the hub on first use.
+	fn session(&self, peer: &Peer<RoleServer>) -> SessionId {
+		self.session
+			.0
+			.get_or_init(|| SessionRegistration {
+				id: self.subscriptions.open_session(Arc::new(peer.clone())),
+				hub: Arc::clone(&self.subscriptions),
+			})
+			.id
+	}
+}
+
+impl fmt::Debug for LocationMcpServer {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		formatter
+			.debug_struct("LocationMcpServer")
+			.field("version", &self.version)
+			.field("tools", &self.tools)
+			.finish_non_exhaustive()
+	}
+}
+
+/// The legacy session a handler instance serves. rmcp keeps one instance per session, and each
+/// clone serves another session or a stateless request, so a clone starts without one.
+#[derive(Default)]
+struct SessionSlot(OnceLock<SessionRegistration>);
+
+impl Clone for SessionSlot {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
+}
+
+/// A session in the hub. It leaves the hub when the instance that registered it is dropped, which
+/// rmcp does when the session ends.
+struct SessionRegistration {
+	id: SessionId,
+	hub: Arc<dyn SubscriptionHub>,
+}
+
+impl Drop for SessionRegistration {
+	fn drop(&mut self) {
+		self.hub.close_session(self.id);
+	}
+}
+
+/// The `subscriptions/listen` requests an instance accepted and has not registered yet, as the
+/// hub's positions at their acceptance. rmcp acknowledges a stream between
+/// `accepted_subscription_filter` and `listen`, and gives the two nothing to pair them by, so a
+/// registering stream replays from the oldest position and retires the newest: whichever stream
+/// registers first, each one still waiting keeps a position no later than its own acceptance. A
+/// clone starts with none, as each clone serves other requests.
+#[derive(Default)]
+struct PendingListens(Mutex<Vec<u64>>);
+
+impl Clone for PendingListens {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
+}
+
+impl PendingListens {
+	fn accept(&self, position: u64) {
+		self.positions().push(position);
+	}
+
+	/// The position a registering stream replays from; `None` without an acceptance.
+	fn register(&self) -> Option<u64> {
+		let mut positions = self.positions();
+		let oldest = positions.iter().copied().min()?;
+		let newest = positions
+			.iter()
+			.enumerate()
+			.max_by_key(|(_, position)| **position)
+			.map(|(index, _)| index)?;
+		positions.swap_remove(newest);
+		Some(oldest)
+	}
+
+	fn positions(&self) -> MutexGuard<'_, Vec<u64>> {
+		self.0.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 }
 
 impl ServerHandler for LocationMcpServer {
 	fn get_info(&self) -> ServerConfig {
-		ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+		let capabilities = ServerCapabilities::builder()
+			.enable_completions()
+			.enable_resources()
+			.enable_resources_subscribe()
+			.enable_resources_list_changed()
+			.enable_tools()
+			.build();
+		ServerConfig::new(capabilities)
 			.with_server_info(
 				Implementation::new(SERVER_NAME, self.version.clone()).with_title(SERVER_TITLE),
 			)
 			.with_instructions(SERVER_INSTRUCTIONS)
+	}
+
+	/// The default handshake, plus the registration of the session, so that it receives list
+	/// changes from the start.
+	fn initialize(
+		&self,
+		request: InitializeRequestParams,
+		context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<InitializeResult, ErrorData>> + MaybeSendFuture + '_ {
+		context.peer.set_peer_info(request.clone());
+		self.session(&context.peer);
+		ready(self.negotiate_initialize(&request))
 	}
 
 	fn discover(
@@ -110,5 +239,105 @@ impl ServerHandler for LocationMcpServer {
 		self.tools
 			.call(ToolCallContext::new(self, request, context))
 			.await
+	}
+
+	async fn list_resources(
+		&self,
+		request: Option<PaginatedRequestParams>,
+		_context: RequestContext<RoleServer>,
+	) -> Result<ListResourcesResult, ErrorData> {
+		let cursor = request.and_then(|request| request.cursor);
+		let page = resources::list(self.service.as_ref(), cursor).await?;
+		Ok(page
+			.with_ttl_ms(LIVE_TTL_MS)
+			.with_cache_scope(CacheScope::Public))
+	}
+
+	fn list_resource_templates(
+		&self,
+		_request: Option<PaginatedRequestParams>,
+		_context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + MaybeSendFuture + '_
+	{
+		ready(Ok(ListResourceTemplatesResult::with_all_items(
+			resources::templates(),
+		)
+		.with_ttl_ms(LISTING_TTL_MS)
+		.with_cache_scope(CacheScope::Public)))
+	}
+
+	async fn read_resource(
+		&self,
+		request: ReadResourceRequestParams,
+		_context: RequestContext<RoleServer>,
+	) -> Result<ReadResourceResponse, ErrorData> {
+		let result = resources::read(self.service.as_ref(), &request.uri).await?;
+		Ok(result
+			.with_ttl_ms(LIVE_TTL_MS)
+			.with_cache_scope(CacheScope::Public)
+			.into())
+	}
+
+	async fn complete(
+		&self,
+		request: CompleteRequestParams,
+		_context: RequestContext<RoleServer>,
+	) -> Result<CompleteResult, ErrorData> {
+		resources::completion::complete(self.service.as_ref(), &request).await
+	}
+
+	/// Also notes the hub's position, before rmcp acknowledges the stream.
+	fn accepted_subscription_filter(
+		&self,
+		requested: &SubscriptionFilter,
+	) -> Option<SubscriptionFilter> {
+		self.listens.accept(self.subscriptions.position());
+		Some(accepted_filter(requested))
+	}
+
+	/// Registers the stream from the position noted at its acceptance, so that it misses nothing
+	/// the hub sent while rmcp acknowledged it, and holds it until the client cancels it or leaves,
+	/// or the hub drops it after a failed or late delivery; returning ends it with the
+	/// `subscriptions/listen` result.
+	async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+		let since = self
+			.listens
+			.register()
+			.unwrap_or_else(|| self.subscriptions.position());
+		let listening = self.subscriptions.add_listener(
+			Arc::new(context.sink().clone()),
+			context.accepted(),
+			since,
+		);
+		tokio::select! {
+			() = context.cancelled() => {}
+			() = listening.evicted.cancelled() => {}
+		}
+		self.subscriptions.remove_listener(listening.id);
+		Ok(())
+	}
+
+	/// Honors the same URIs as `subscriptions/listen`: those that match a template.
+	fn subscribe(
+		&self,
+		request: SubscribeRequestParams,
+		context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<(), ErrorData>> + MaybeSendFuture + '_ {
+		if request.uri.parse::<ResourceUri>().is_err() {
+			return ready(Err(resources::not_a_resource(&request.uri)));
+		}
+		let session = self.session(&context.peer);
+		self.subscriptions.subscribe(session, &request.uri);
+		ready(Ok(()))
+	}
+
+	fn unsubscribe(
+		&self,
+		request: UnsubscribeRequestParams,
+		context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<(), ErrorData>> + MaybeSendFuture + '_ {
+		let session = self.session(&context.peer);
+		self.subscriptions.unsubscribe(session, &request.uri);
+		ready(Ok(()))
 	}
 }

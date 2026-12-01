@@ -8,7 +8,7 @@
 
 ## 3. Commit "Add MCP resources and subscriptions" — archives `add-mcp-resources`
 
-- [ ] 3.1 Implement `add-mcp-resources` and archive it
+- [x] 3.1 Implement `add-mcp-resources` and archive it
 
 ## 4. Commit "Add batch conversions" — archives `add-batch-conversions`
 

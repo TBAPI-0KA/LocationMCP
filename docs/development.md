@@ -166,6 +166,49 @@ On the first start Claude Code asks whether to use the servers of the project's 
 
 Claude Code negotiates protocol revision 2026-07-28 by default. To use 2025-11-25, with the initialize handshake and sessions, start it with `MCP_PROTOCOL_NEGOTIATION=legacy claude`; the tools answer the same. The variable belongs to Claude Code: the server reads no environment variables.
 
+Claude Code offers the listed places as `@` mentions and lets the model list and read resources. It documents no support for resource templates, completion or resource subscriptions; the integration tests cover those in both protocol eras.
+
+## Resources and change notifications
+
+Places and batch jobs are resources, all `application/json`; each read answers one text content with the service's JSON of the place, the job or the job's converted points:
+
+| URI                           | Listed by `resources/list` | What it holds                                        |
+| ----------------------------- | -------------------------- | ---------------------------------------------------- |
+| `location://places/{id}`      | yes, 50 per page           | A saved place.                                       |
+| `location://jobs/{id}`        | no, a template only        | A batch job: status, frames, `processed` of `total`. |
+| `location://jobs/{id}/result` | no, a template only        | The converted points of a completed job.             |
+
+`resources/templates/list` lists the three templates. A listed place has the place name as `name` and `title`, its description, or its coordinates in words when it has none, and its `updatedAt` as `annotations.lastModified`; `nextCursor` continues the listing. Ids are UUIDs in the lowercase form the service writes.
+
+Errors:
+
+- An unknown place or job, or a URI that matches no template, is `-32602` with the URI in `data.uri`; clients of 2025-11-25 receive it as `-32002`.
+- The result of a job that has not completed is `-32602` naming the job's status.
+- A cursor the service cannot decode is `-32602`.
+- While the service is unreachable, listings and reads answer `-32603` with "The location service is unavailable. Try again shortly."
+
+For 2026-07-28 clients, `resources/list` and `resources/read` carry `ttlMs` 0 and `resources/templates/list` 300000, all with `cacheScope` `public`.
+
+`completion/complete` completes the `id` of `location://places/{id}`: the ids of the places whose id, or whose name regardless of case, starts with the typed text, sorted by name, at most 100 with `total` and `hasMore` when more match. It looks at the first 1,000 places only. Any other reference or argument, job ids included, completes to nothing.
+
+The results of `create_place`, `update_place`, `list_places` and `find_nearby_places` carry a `resource_link` to each place they return, after the text copy of the structured content.
+
+The server follows the service's event stream, `/api/v1/events`, over one connection per process, and turns its events into notifications:
+
+| Event                                         | Notifications                                                        |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| `place.created`                               | `notifications/resources/list_changed`                               |
+| `place.updated`                               | `notifications/resources/updated` for `location://places/{id}`       |
+| `place.deleted`                               | updated for `location://places/{id}`, then list_changed              |
+| `job.progress`, `job.failed`, `job.cancelled` | updated for `location://jobs/{id}`                                   |
+| `job.completed`                               | updated for `location://jobs/{id}` and `location://jobs/{id}/result` |
+| `reset`, or events lost to a dropped stream   | list_changed, then updated for every URI any client follows          |
+
+The follower connects in the background and reconnects by itself, so the server starts and serves while the service is down. How a host follows changes depends on its protocol era:
+
+- **2026-07-28:** `subscriptions/listen` with `resourcesListChanged` and the `resourceSubscriptions` it wants. The first message acknowledges the part the server honors: `resourcesListChanged` and the URIs that match a template; `toolsListChanged` and `promptsListChanged` are left out, since both lists are fixed per build. Every notification carries the subscription id in `_meta`, and the stream misses no change after its acknowledgement: one that happens while the server acknowledges it is sent right after. Each stream is sent from a queue of its own, so a client slow to read delays no other, and a change still waiting there is not queued again: a place updated three times while its update waits arrives as one update. The stream lasts until the client cancels it or closes it; a stream that does not take a notification within 5 seconds is dropped and ends with the `subscriptions/listen` result, and the client listens again.
+- **2025-11-25:** `resources/subscribe` and `resources/unsubscribe` per session, for the URIs that match a template. A session receives `notifications/resources/updated` for the URIs it subscribed to and `notifications/resources/list_changed` always, from its handshake until it closes. Its notifications wait in a queue of its own, as a stream's do, where a change still waiting is not queued again. A notification that a session fails to take within 5 seconds is lost for that session alone: it keeps its subscriptions and receives the next one, and no other client waits for it.
+
 ## Running from source
 
 The service needs the Compose database, and both apps use the same ports as their containers. If the stack is up, stop just its app containers; otherwise start just PostgreSQL:
@@ -252,7 +295,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools in both protocol eras in-process, with a snapshot of the tool listing, HTTP transport, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources and subscriptions in both protocol eras in-process, with snapshots of the tool and resource template listings, HTTP transport with a listen stream, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -273,7 +316,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The tool listing's insta snapshot is `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`. When the listing changes, its test fails and writes the new listing next to it as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots of the listings are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` and `mcp/crates/location-mcp-server/tests/integration/snapshots/integration__resources__resource_template_listing.snap`. When a listing changes, its test fails and writes the new listing next to it as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

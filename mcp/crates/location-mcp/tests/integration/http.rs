@@ -1,21 +1,31 @@
 //! The Streamable HTTP transport on an ephemeral port: allowlists, request limits, both eras, a
-//! stateless tool call, health, shutdown.
+//! stateless tool call, a listen stream, health, shutdown.
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::support::{
-	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, free_address,
-	start_server, start_server_with, within, write_config,
+	ALLOWED_ORIGIN, GRACE_MS, MAX_BODY_BYTES, RECEIVE_TIMEOUT_MS, VERSION, eventually,
+	free_address, start_server, start_server_with, within, write_config,
 };
 use axum::{Router, routing::post};
-use location_client::http::{HttpClientConfig, HttpLocationService};
-use location_mcp_server::tools::errors::SERVICE_UNAVAILABLE;
+use location_client::{
+	events::{EventPayload, ServiceEvent},
+	feed::{FeedSignal, FeedSubscription, MockEventFeed},
+	http::{HttpClientConfig, HttpLocationService},
+	places::Place,
+	service::MockLocationService,
+};
+use location_mcp_server::{
+	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub, relay::EventRelay},
+	tools::errors::SERVICE_UNAVAILABLE,
+};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
 	process::Command,
+	sync::broadcast,
 };
 
 const ACCEPT: &str = "application/json, text/event-stream";
@@ -80,6 +90,54 @@ fn measure_area_request(client: &Client, url: &str) -> RequestBuilder {
 		.header("Mcp-Method", "tools/call")
 		.header("Mcp-Name", "measure_area")
 		.body(body.to_string())
+}
+
+/// A stateless 2026-07-28 `subscriptions/listen` for the resource at `uri`.
+fn listen_request(client: &Client, url: &str, uri: &str) -> RequestBuilder {
+	let body = json!({
+		"jsonrpc": "2.0",
+		"id": 7,
+		"method": "subscriptions/listen",
+		"params": {
+			"_meta": modern_meta(),
+			"notifications": { "resourceSubscriptions": [uri] },
+		},
+	});
+	client
+		.post(url)
+		.header("Accept", ACCEPT)
+		.header("Content-Type", "application/json")
+		.header("MCP-Protocol-Version", "2026-07-28")
+		.header("Mcp-Method", "subscriptions/listen")
+		.body(body.to_string())
+}
+
+/// The next JSON-RPC message of a server-sent event stream; events without data, such as
+/// keep-alive comments, are skipped. `buffer` keeps what arrived past the message.
+async fn next_message(response: &mut Response, buffer: &mut String) -> Value {
+	within("an event", async {
+		loop {
+			if let Some(end) = buffer.find("\n\n") {
+				let event: String = buffer.drain(..end + 2).collect();
+				let data: Vec<&str> = event
+					.lines()
+					.filter_map(|line| line.strip_prefix("data:"))
+					.map(str::trim_start)
+					.collect();
+				if !data.is_empty() {
+					return serde_json::from_str(&data.join("\n")).expect("JSON data");
+				}
+				continue;
+			}
+			let chunk = response
+				.chunk()
+				.await
+				.expect("a chunk")
+				.expect("an open stream");
+			buffer.push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+		}
+	})
+	.await
 }
 
 fn legacy_post(client: &Client, url: &str, session: Option<&str>, body: &Value) -> RequestBuilder {
@@ -189,7 +247,11 @@ async fn a_stateless_tool_call_answers_unavailable_until_the_service_comes_up() 
 		request_timeout: Duration::from_secs(5),
 	})
 	.expect("service client");
-	let server = start_server_with(Arc::new(service)).await;
+	let server = start_server_with(
+		Arc::new(service),
+		Arc::new(InMemorySubscriptionHub::default()),
+	)
+	.await;
 	let client = client();
 	let url = server.url("/mcp");
 
@@ -223,6 +285,82 @@ async fn a_stateless_tool_call_answers_unavailable_until_the_service_comes_up() 
 	);
 	assert!(body.contains(r#""isError":false"#), "{body}");
 	assert!(body.contains(r#""resultType":"complete""#), "{body}");
+}
+
+#[tokio::test]
+async fn a_listen_stream_is_acknowledged_then_carries_tagged_notifications() {
+	let uri = "location://places/0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90";
+	let (signals, receiver) = broadcast::channel(16);
+	let mut feed = MockEventFeed::new();
+	feed.expect_subscribe()
+		.return_once(move || FeedSubscription::new(receiver));
+	let hub = Arc::new(InMemorySubscriptionHub::default());
+	EventRelay::new(Arc::clone(&hub) as Arc<dyn SubscriptionHub>).spawn(&feed);
+	let server = start_server_with(Arc::new(MockLocationService::new()), hub.clone()).await;
+
+	let mut stream = within(
+		"listen",
+		listen_request(&client(), &server.url("/mcp"), uri).send(),
+	)
+	.await
+	.expect("response");
+	assert_eq!(stream.status(), StatusCode::OK);
+	assert!(stream.headers().get("mcp-session-id").is_none());
+	let mut buffer = String::new();
+	let acknowledgement = next_message(&mut stream, &mut buffer).await;
+	assert_eq!(
+		acknowledgement["method"], "notifications/subscriptions/acknowledged",
+		"{acknowledgement}"
+	);
+	assert_eq!(
+		acknowledgement["params"]["notifications"],
+		json!({ "resourceSubscriptions": [uri] })
+	);
+	assert_eq!(
+		acknowledgement["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+		7
+	);
+
+	// rmcp acknowledges the stream before the handler adds it to the hub.
+	eventually("the stream in the hub", || {
+		!hub.subscribed_uris().is_empty()
+	})
+	.await;
+	let place = Place {
+		id: "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90".to_owned(),
+		name: "Louvre".to_owned(),
+		description: None,
+		latitude: 48.8606,
+		longitude: 2.3376,
+		height: 0.0,
+		tags: Vec::new(),
+		created_at: "2026-03-14T09:26:53.589Z".to_owned(),
+		updated_at: "2026-03-14T09:26:53.589Z".to_owned(),
+	};
+	let event = ServiceEvent {
+		id: 1,
+		payload: EventPayload::PlaceUpdated(place),
+	};
+	signals
+		.send(FeedSignal::Event(event))
+		.expect("the relay follows the feed");
+	let update = next_message(&mut stream, &mut buffer).await;
+	assert_eq!(
+		update["method"], "notifications/resources/updated",
+		"{update}"
+	);
+	assert_eq!(update["params"]["uri"], uri);
+	assert_eq!(
+		update["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+		7
+	);
+
+	// Closing the stream ends the subscription.
+	drop(stream);
+	eventually("the stream leaves the hub", || {
+		hub.subscribed_uris().is_empty()
+	})
+	.await;
 }
 
 #[tokio::test]

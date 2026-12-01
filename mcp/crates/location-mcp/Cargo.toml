@@ -36,7 +36,7 @@ location-client = { workspace = true, features = ["mocks"] }
 rmcp = { workspace = true, features = ["client"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "sync"] }
 
 [lints]
 workspace = true

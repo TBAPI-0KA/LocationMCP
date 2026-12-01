@@ -3,10 +3,14 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use location_client::service::{LocationService, MockLocationService};
-use location_mcp_server::LocationMcpServer;
+use location_mcp_server::{
+	LocationMcpServer,
+	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
+};
 use rmcp::{
-	ClientLifecycleMode, ClientServiceExt, ErrorData, RoleClient, ServiceError, ServiceExt,
-	model::{CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion},
+	ClientHandler, ClientLifecycleMode, ClientServiceExt, ErrorData, RoleClient, ServiceError,
+	ServiceExt,
+	model::{CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion, Resource},
 	service::RunningService,
 };
 use serde_json::Value;
@@ -14,6 +18,8 @@ use serde_json::Value;
 pub type Client = RunningService<RoleClient, ClientConfig>;
 
 const DEADLINE: Duration = Duration::from_secs(10);
+/// How often a wait for a condition looks again.
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// The two protocol eras the server serves.
 pub const ERAS: [Era; 2] = [Era::Modern, Era::Legacy];
@@ -33,13 +39,35 @@ impl Era {
 			Self::Legacy => ProtocolVersion::V_2025_11_25,
 		}
 	}
+
+	/// The configuration of a client of this era.
+	pub fn client_config(self) -> ClientConfig {
+		match self {
+			Self::Modern => ClientConfig::default(),
+			Self::Legacy => ClientConfig::default().with_protocol_version(self.version()),
+		}
+	}
 }
 
-/// Serves a handler on `service` over an in-memory duplex and returns the client end.
-pub fn spawn_server(service: Arc<dyn LocationService>) -> tokio::io::DuplexStream {
-	let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+/// Serves a handler on `service` and `subscriptions` over an in-memory duplex and returns the
+/// client end.
+pub fn spawn_server(
+	service: Arc<dyn LocationService>,
+	subscriptions: Arc<dyn SubscriptionHub>,
+) -> tokio::io::DuplexStream {
+	spawn_server_with_buffer(service, subscriptions, 64 * 1024)
+}
+
+/// [`spawn_server`] over a duplex that holds at most `buffer` bytes each way, so the server's
+/// writes soon wait for a client that stops reading.
+pub fn spawn_server_with_buffer(
+	service: Arc<dyn LocationService>,
+	subscriptions: Arc<dyn SubscriptionHub>,
+	buffer: usize,
+) -> tokio::io::DuplexStream {
+	let (server_io, client_io) = tokio::io::duplex(buffer);
 	tokio::spawn(async move {
-		let running = LocationMcpServer::new("dev", &service)
+		let running = LocationMcpServer::new("dev", &service, &subscriptions)
 			.serve(server_io)
 			.await?;
 		running.waiting().await?;
@@ -48,23 +76,27 @@ pub fn spawn_server(service: Arc<dyn LocationService>) -> tokio::io::DuplexStrea
 	client_io
 }
 
-/// A client of `era` connected to a handler on `service`.
-pub async fn connect(service: Arc<dyn LocationService>, era: Era) -> Client {
-	let io = spawn_server(service);
-	let connecting = match era {
-		Era::Modern => ClientConfig::default().serve_with_lifecycle(
-			io,
-			ClientLifecycleMode::Discover {
-				preferred_versions: vec![era.version()],
-			},
-		),
-		Era::Legacy => ClientConfig::default()
-			.with_protocol_version(era.version())
-			.serve_with_lifecycle(io, ClientLifecycleMode::Initialize),
+/// `handler`, a client of `era`, connected over `io`.
+pub async fn connect_client<H: ClientHandler>(
+	io: tokio::io::DuplexStream,
+	era: Era,
+	handler: H,
+) -> RunningService<RoleClient, H> {
+	let lifecycle = match era {
+		Era::Modern => ClientLifecycleMode::Discover {
+			preferred_versions: vec![era.version()],
+		},
+		Era::Legacy => ClientLifecycleMode::Initialize,
 	};
-	within("connect", connecting)
+	within("connect", handler.serve_with_lifecycle(io, lifecycle))
 		.await
 		.expect("connected client")
+}
+
+/// A client of `era` connected to a handler on `service`.
+pub async fn connect(service: Arc<dyn LocationService>, era: Era) -> Client {
+	let io = spawn_server(service, Arc::new(InMemorySubscriptionHub::default()));
+	connect_client(io, era, era.client_config()).await
 }
 
 /// A client of `era` whose service must not be called: the mock has no expectations.
@@ -111,16 +143,33 @@ pub fn error_text(result: &CallToolResult) -> &str {
 	text(result)
 }
 
-/// The structured content of a successful result, checked against its text copy.
+/// The structured content of a successful result, checked against its text copy, the first
+/// content block.
 pub fn structured(result: &CallToolResult) -> &Value {
 	assert_eq!(result.is_error, Some(false), "{result:?}");
 	let structured = result
 		.structured_content
 		.as_ref()
 		.expect("structured content");
-	let copy: Value = serde_json::from_str(text(result)).expect("the text is JSON");
+	let text = &result
+		.content
+		.first()
+		.and_then(|block| block.as_text())
+		.expect("a text copy first")
+		.text;
+	let copy: Value = serde_json::from_str(text).expect("the text is JSON");
 	assert_eq!(&copy, structured, "the text copies the structured content");
 	structured
+}
+
+/// The `resource_link` items of a result, after its text copy.
+pub fn links(result: &CallToolResult) -> Vec<&Resource> {
+	result
+		.content
+		.iter()
+		.skip(1)
+		.map(|block| block.as_resource_link().expect("a resource link"))
+		.collect()
 }
 
 /// Fails the test instead of hanging it.
@@ -128,4 +177,14 @@ pub async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
 	tokio::time::timeout(DEADLINE, future)
 		.await
 		.unwrap_or_else(|_| panic!("timed out: {what}"))
+}
+
+/// Waits until `condition` holds, looking again every few milliseconds, within the deadline.
+pub async fn eventually(what: &str, condition: impl Fn() -> bool) {
+	within(what, async {
+		while !condition() {
+			tokio::time::sleep(POLL_INTERVAL).await;
+		}
+	})
+	.await;
 }
