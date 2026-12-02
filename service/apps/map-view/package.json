@@ -1,0 +1,26 @@
+{
+	"name": "map-view",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "bun run build.ts",
+		"check:types": "tsc --noEmit -p ."
+	},
+	"dependencies": {
+		"@location-mcp/geodesy": "workspace:*",
+		"@modelcontextprotocol/client": "catalog:",
+		"@modelcontextprotocol/core": "catalog:",
+		"@modelcontextprotocol/ext-apps": "catalog:",
+		"awilix": "catalog:",
+		"leaflet": "catalog:",
+		"topojson-client": "catalog:",
+		"world-atlas": "catalog:",
+		"zod": "catalog:"
+	},
+	"devDependencies": {
+		"@location-mcp/contracts": "workspace:*",
+		"@types/leaflet": "catalog:",
+		"@types/topojson-client": "catalog:",
+		"happy-dom": "catalog:"
+	}
+}

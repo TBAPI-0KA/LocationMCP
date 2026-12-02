@@ -1,0 +1,51 @@
+import {
+	App,
+	type McpUiHostContext,
+	type McpUiResourceTeardownResult,
+	type McpUiToolCancelledNotification,
+	type McpUiToolInputNotification,
+} from "@modelcontextprotocol/ext-apps";
+import type { ToolResult, ViewHost, ViewListener } from "./view-host.ts";
+
+/** The view's side of MCP Apps, over the SDK's `App`. */
+export class AppViewHost implements ViewHost {
+	// autoResize reports the view's size changes to the host.
+	private readonly app: App = new App(
+		{ name: "location-mcp-map", version: "0.0.0" },
+		{},
+		{ autoResize: true },
+	);
+
+	public async connect(listener: ViewListener): Promise<McpUiHostContext> {
+		// Before the handshake: the host may send the call's notifications as soon as it completes.
+		this.app.addEventListener(
+			"toolinput",
+			(params: McpUiToolInputNotification["params"]): void => {
+				listener.toolInput(params.arguments ?? {});
+			},
+		);
+		this.app.addEventListener("toolresult", (result: ToolResult): void => {
+			listener.toolResult(result);
+		});
+		this.app.addEventListener(
+			"toolcancelled",
+			(params: McpUiToolCancelledNotification["params"]): void => {
+				listener.toolCancelled(params.reason);
+			},
+		);
+		// The SDK merges each partial change into the context it keeps.
+		this.app.addEventListener("hostcontextchanged", (): void => {
+			listener.contextChanged(this.context());
+		});
+		this.app.onteardown = (): McpUiResourceTeardownResult => {
+			listener.teardown();
+			return {};
+		};
+		await this.app.connect();
+		return this.context();
+	}
+
+	private context(): McpUiHostContext {
+		return this.app.getHostContext() ?? {};
+	}
+}

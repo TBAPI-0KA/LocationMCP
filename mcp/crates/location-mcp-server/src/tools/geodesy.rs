@@ -60,6 +60,7 @@ const CONVERT_COORDINATES: Definition = Definition {
 		frame `from`. `origin`, an LLH point, is required when `from` or `to` is `enu`. Returns the \
 		point in the members of the frame `to`.",
 	effect: Effect::Reads,
+	opens_map: false,
 };
 
 const MEASURE_DISTANCE: Definition = Definition {
@@ -72,6 +73,7 @@ const MEASURE_DISTANCE: Definition = Definition {
 		the distance and, where the method defines them, the initial and final azimuths in degrees \
 		clockwise from true north, in [0, 360).",
 	effect: Effect::Reads,
+	opens_map: false,
 };
 
 const FIND_DESTINATION: Definition = Definition {
@@ -82,6 +84,7 @@ const FIND_DESTINATION: Definition = Definition {
 		geodesic that starts at `azimuth`, in degrees clockwise from true north, in [0, 360). Returns \
 		the point and the final azimuth of the geodesic there, in degrees clockwise from true north.",
 	effect: Effect::Reads,
+	opens_map: false,
 };
 
 const MEASURE_AREA: Definition = Definition {
@@ -92,6 +95,7 @@ const MEASURE_AREA: Definition = Definition {
 		three LLH points, latitude and longitude in degrees; heights are ignored. Returns the area in \
 		square meters and the perimeter in meters.",
 	effect: Effect::Reads,
+	opens_map: false,
 };
 
 /// An LLH point on the WGS 84 datum.

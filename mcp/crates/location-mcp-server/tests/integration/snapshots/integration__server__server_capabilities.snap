@@ -1,11 +1,12 @@
 ---
 source: crates/location-mcp-server/tests/integration/server.rs
-expression: "declared[0]"
+expression: discovered
 ---
 {
   "completions": {},
   "extensions": {
-    "io.modelcontextprotocol/tasks": {}
+    "io.modelcontextprotocol/tasks": {},
+    "io.modelcontextprotocol/ui": {}
   },
   "prompts": {},
   "resources": {

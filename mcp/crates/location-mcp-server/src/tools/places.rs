@@ -63,6 +63,7 @@ const LIST_PLACES: Definition = Definition {
 		get the next page. Each place has its id, name, optional description, latitude and longitude \
 		in degrees and height in meters on the WGS 84 datum, tags, and creation and update times.",
 	effect: Effect::Reads,
+	opens_map: true,
 };
 
 const FIND_NEARBY_PLACES: Definition = Definition {
@@ -73,6 +74,7 @@ const FIND_NEARBY_PLACES: Definition = Definition {
 		most `limit` (1 to 100, default 50). Each item is a place with its geodesic `distance` in \
 		meters.",
 	effect: Effect::Reads,
+	opens_map: true,
 };
 
 const CREATE_PLACE: Definition = Definition {
@@ -83,6 +85,7 @@ const CREATE_PLACE: Definition = Definition {
 		ellipsoid (default 0), `description` (up to 1,000 characters) and `tags` (up to 20, each 1 to \
 		50 characters). Returns the place with its id.",
 	effect: Effect::Creates,
+	opens_map: true,
 };
 
 const UPDATE_PLACE: Definition = Definition {
@@ -93,6 +96,7 @@ const UPDATE_PLACE: Definition = Definition {
 		`height` in meters above the ellipsoid; `description` null removes the description; `tags` \
 		replaces all tags. Returns the updated place.",
 	effect: Effect::Changes,
+	opens_map: true,
 };
 
 const DELETE_PLACE: Definition = Definition {
@@ -102,6 +106,7 @@ const DELETE_PLACE: Definition = Definition {
 		where the client can ask. Returns `deleted`, false when the user did not confirm, and \
 		`place`: the place as it was before the deletion, or as it is when it was not deleted.",
 	effect: Effect::Changes,
+	opens_map: true,
 };
 
 const DESCRIBE_PLACE: Definition = Definition {
@@ -112,6 +117,7 @@ const DESCRIBE_PLACE: Definition = Definition {
 		any earlier one. Returns the updated place, with its latitude and longitude in degrees and \
 		height in meters on the WGS 84 datum.",
 	effect: Effect::Rewrites,
+	opens_map: false,
 };
 
 /// The arguments of `list_places`.

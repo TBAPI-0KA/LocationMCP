@@ -1,9 +1,17 @@
 # syntax=docker/dockerfile:1
 # Build context: the repository root (see compose.yaml).
 
+# The map view, built to /src/artifacts/map-view/map.html; the server embeds it when it is compiled.
+FROM oven/bun:1 AS view
+WORKDIR /src/service
+COPY service/ ./
+RUN bun install --frozen-lockfile \
+	&& bun run --cwd apps/map-view build
+
 FROM rust:1-slim-trixie AS build
 WORKDIR /src/mcp
 COPY mcp/ ./
+COPY --from=view /src/artifacts/map-view/ /src/artifacts/map-view/
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 	--mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
 	--mount=type=cache,target=/cache/target,sharing=locked \

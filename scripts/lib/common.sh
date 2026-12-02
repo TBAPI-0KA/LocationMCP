@@ -40,6 +40,14 @@ is_windows() {
 	esac
 }
 
+# Builds the map view into artifacts/map-view/map.html, which the MCP server embeds when it is compiled:
+# every cargo build needs it first.
+build_map_view() {
+	require_cmd bun "Install Bun 1.x: https://bun.sh"
+	info "Building the map view"
+	(cd "$REPO_ROOT/service" && bun install --frozen-lockfile && bun run --cwd apps/map-view build)
+}
+
 # True when something accepts connections on the port. A connection attempt is the one check
 # that behaves the same on every platform: netstat on Windows does not list every listener.
 port_is_listening() {

@@ -1,4 +1,9 @@
-## ADDED Requirements
+# mcp-map-view Specification
+
+## Purpose
+The map that hosts rendering MCP Apps show with the results of the tools: the UI resource the server serves and the extension it declares, the tools that open the map, and the view in its host — what it draws, how it follows the host, what it loads. Hosts without the extension get the same results without the map.
+
+## Requirements
 
 ### Requirement: Map view resource
 
@@ -69,12 +74,17 @@ Every tool SHALL answer with the same content and structured content whether or 
 
 ### Requirement: Self-contained document
 
-The view's document SHALL carry inline everything it runs — scripts, styles and the land outline — SHALL load nothing from the network but map tiles from the domain its `csp` declares, and SHALL carry the license notices that the packages and data it bundles require.
+The view's document SHALL carry inline everything it runs — scripts, styles and the land outline — SHALL load nothing from the network but map tiles from the domain its `csp` declares, SHALL run without `eval`, which the default script policy of MCP Apps forbids, and SHALL carry the license notices that the packages and data it bundles require.
 
 #### Scenario: No external code
 
 - **WHEN** the document is read
-- **THEN** every `src`, `href` and `url()` in it is a `data:` URL or lies under `https://tile.openstreetmap.org/`
+- **THEN** every `src`, `href` and `url()` in it is a `data:` URL, a fragment of the document itself, or lies under `https://tile.openstreetmap.org/`
+
+#### Scenario: No eval
+
+- **WHEN** a host renders the view under the default script policy of MCP Apps, which has no `'unsafe-eval'`
+- **THEN** the host reports no CSP violation
 
 #### Scenario: License notices
 
@@ -156,6 +166,15 @@ For the place tools the view SHALL draw each place of the result as a marker at 
 
 - **WHEN** `find_nearby_places` returns no places
 - **THEN** the map shows the search area and says that no places were found
+
+### Requirement: Drawings across the antimeridian
+
+The view SHALL draw the shapes of one result within the narrowest band of longitudes that holds them all, so that shapes on both sides of the antimeridian appear next to each other and the map fits them; their popups SHALL give their true coordinates.
+
+#### Scenario: Places on both sides
+
+- **WHEN** `list_places` returns places at longitude 179.5 and -179.5
+- **THEN** the map shows them one degree apart and fits them, and their popups give the longitudes 179.5 and -179.5
 
 ### Requirement: Strings as text
 

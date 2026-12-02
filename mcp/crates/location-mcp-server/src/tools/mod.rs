@@ -33,6 +33,7 @@ use crate::{
 	},
 	legacy::{logging::service_for, sampling::Sampler},
 	resources::place_link,
+	view,
 };
 use errors::ToolFailure;
 
@@ -73,6 +74,8 @@ struct Definition {
 	title: &'static str,
 	description: &'static str,
 	effect: Effect,
+	/// Whether a host that renders the map view shows the tool's result in it.
+	opens_map: bool,
 }
 
 /// An output that holds saved places: its result links each of them as a resource.
@@ -251,11 +254,16 @@ where
 /// The listing entry of a tool: its definition, with the input schema of `A` and the output schema
 /// of `O`.
 fn declare<A: JsonSchema + 'static, O: JsonSchema + 'static>(definition: &Definition) -> Tool {
-	Tool::new(definition.name, definition.description, JsonObject::new())
+	let tool = Tool::new(definition.name, definition.description, JsonObject::new())
 		.with_title(definition.title)
 		.with_input_schema::<A>()
 		.with_output_schema::<O>()
-		.with_annotations(definition.effect.annotations())
+		.with_annotations(definition.effect.annotations());
+	if definition.opens_map {
+		tool.with_meta(view::tool_meta())
+	} else {
+		tool
+	}
 }
 
 /// `output` as structured content and as its text copy, followed by `links`.

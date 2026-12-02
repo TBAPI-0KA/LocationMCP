@@ -1,6 +1,6 @@
 ## 1. Commit "Add the map view" — archives `add-map-view`
 
-- [ ] 1.1 Implement `add-map-view` and archive it
+- [x] 1.1 Implement `add-map-view` and archive it
 
 ## 2. Commit "Draw measurements on the map" — archives `add-measurement-drawings`
 

@@ -163,6 +163,31 @@ stack_project_is_gone() {
 	[[ -z "$left" ]] || { info "left over: $left"; return 1; }
 }
 
+# stack_map_view_reply_is_the_view <reply>: one content of the map view, with the MCP Apps MIME type.
+stack_map_view_reply_is_the_view() {
+	[[ "$(grep -o '"mimeType":"text/html;profile=mcp-app"' <<<"$1" | wc -l)" -eq 1 ]] \
+		&& grep -q '"uri":"ui://location-mcp/map"' <<<"$1" \
+		|| { info "resources/read reply: ${1:0:300}"; return 1; }
+}
+
+STACK_MAP_VIEW_REQUEST='{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}},"uri":"ui://location-mcp/map"}}'
+
+stack_serves_the_map_view() {
+	local reply
+	reply="$(curl --silent --max-time 30 "http://127.0.0.1:$MCP_PORT/mcp" \
+		-H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
+		-H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: resources/read' -H 'Mcp-Name: ui://location-mcp/map' \
+		--data "$STACK_MAP_VIEW_REQUEST")" || return 1
+	stack_map_view_reply_is_the_view "$reply"
+}
+
+stack_deploy_binary_serves_the_map_view() {
+	local reply
+	reply="$(cd "$REPO_ROOT/deploy" && printf '%s\n' "$STACK_MAP_VIEW_REQUEST" \
+		| ./location-mcp --config location-mcp.local.toml serve --transport stdio 2>/dev/null)" || return 1
+	stack_map_view_reply_is_the_view "$reply"
+}
+
 stack_deploy_binary_answers_on_stdio() {
 	local request reply commit
 	request='{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
@@ -199,6 +224,7 @@ stack_e2e() {
 	stack_check "every published port is bound to 127.0.0.1" stack_ports_on_loopback_only
 	stack_check "neither app container runs as root" stack_runs_as_non_root
 	stack_check "the MCP container mounts samples/ read-only" stack_samples_are_read_only
+	stack_check "the container serves the map view over Streamable HTTP" stack_serves_the_map_view
 	stack_check "convert_file converts samples/capitals.csv in the container" stack_converts_a_sample
 	stack_check "convert_file refuses a host file outside samples/" stack_refuses_a_file_outside_the_samples
 
@@ -215,6 +241,7 @@ stack_e2e() {
 	"$REPO_ROOT/scripts/build.sh"
 	stack_check "deploy/ holds the binary, configuration and VERSION, and no sources or symbols" stack_deploy_package_is_clean
 	stack_check "the packaged binary answers server/discover on stdio" stack_deploy_binary_answers_on_stdio
+	stack_check "the packaged binary serves the map view on stdio" stack_deploy_binary_serves_the_map_view
 
 	if [[ -n "$volume_existed" ]]; then
 		info "Purge: skipped, the database volume existed before this run and stays"

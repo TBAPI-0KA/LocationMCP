@@ -13,6 +13,7 @@ source "$REPO_ROOT/scripts/lib/version.sh"
 require_cmd cargo "Install Rust stable from https://rustup.rs"
 
 version="$(compute_version)"
+build_map_view
 info "Building location-mcp ${version%% *}"
 (cd "$REPO_ROOT/mcp" && cargo build --release --locked --bin location-mcp)
 
