@@ -281,7 +281,7 @@ fn enu_file() -> (Batches, Arc<Mutex<usize>>) {
 	let reads = Arc::new(Mutex::new(0));
 	let counted = Arc::clone(&reads);
 	let mut files = MockFileAccess::new();
-	files.expect_read_points().returning(move |_| {
+	files.expect_read_points().returning(move |_, _| {
 		*counted.lock().unwrap() += 1;
 		Ok(FilePoints {
 			points: SourcePoints::Enu(vec![EnuPoint {

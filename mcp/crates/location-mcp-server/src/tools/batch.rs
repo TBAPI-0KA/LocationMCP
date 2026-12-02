@@ -1,7 +1,7 @@
 //! Batch conversions: many points, given in the call or read from a coordinate file, converted as
 //! one job of the service, which the client follows as a task or as the call itself.
 
-use std::{future::ready, sync::Arc};
+use std::{future::ready, path::PathBuf, sync::Arc};
 
 use futures::future::BoxFuture;
 use location_client::{
@@ -42,10 +42,13 @@ use crate::{
 	},
 	files::{FileAccess, FilePoints, PointLocation},
 	is_modern,
+	legacy::{SessionState, logging::service_for, roots::client_roots},
 };
 
 /// The answer to a call that was cancelled while its job ran.
 const CALL_CANCELLED: &str = "The call was cancelled, and its job with it.";
+/// The answer to a call that was cancelled before it created a job.
+const CANCELLED_BEFORE_JOB: &str = "The call was cancelled before it created a job.";
 
 /// The routes of `convert_points` and `convert_file`, which ask for a missing ENU origin with
 /// states sealed by `states`.
@@ -62,7 +65,7 @@ pub fn router(
 			service,
 			batches,
 			states,
-			|questioner, arguments| async move {
+			|questioner, _, arguments| async move {
 				points_request(&questioner, arguments)
 					.await
 					.map(PreparedBatch::from)
@@ -73,9 +76,14 @@ pub fn router(
 			service,
 			batches,
 			states,
-			move |questioner, arguments| {
+			move |questioner, context, arguments| {
 				let files = Arc::clone(&files);
-				async move { file_request(files.as_ref(), &questioner, arguments).await }
+				async move {
+					let Some(client_roots) = client_roots(&context).await else {
+						return Err(ToolFailure::new(CANCELLED_BEFORE_JOB).into());
+					};
+					file_request(files.as_ref(), &questioner, &client_roots, arguments).await
+				}
 			},
 		))
 }
@@ -182,9 +190,10 @@ pub async fn points_request(
 	Ok(BatchConversionRequest { points, to, origin })
 }
 
-/// The job request of `convert_file`, with where each point sits in the file. A missing origin is
-/// asked of the user through `questioner` before the file is read when the call names `enu`, and
-/// right after parsing when only the frame the file declares is ENU.
+/// The job request of `convert_file`, with where each point sits in the file. The file is read
+/// from the allowed directories and from `client_roots`, those a legacy client declared. A missing
+/// origin is asked of the user through `questioner` before the file is read when the call names
+/// `enu`, and right after parsing when only the frame the file declares is ENU.
 ///
 /// # Errors
 /// While the client is asked for the origin, when no origin is given although a frame is ENU,
@@ -192,6 +201,7 @@ pub async fn points_request(
 pub async fn file_request(
 	files: &dyn FileAccess,
 	questioner: &Questioner,
+	client_roots: &[PathBuf],
 	arguments: ConvertFileArguments,
 ) -> Result<PreparedBatch, Halt> {
 	let ConvertFileArguments {
@@ -202,7 +212,7 @@ pub async fn file_request(
 	} = arguments;
 	let origin = resolve_origin(questioner, from, to, origin.map(LlhPoint::from)).await?;
 	let FilePoints { points, locations } = files
-		.read_points(&path)
+		.read_points(&path, client_roots)
 		.await
 		.map_err(|error| ToolFailure::new(format!("path: {error}")))?;
 	let declared = points.frame();
@@ -222,9 +232,9 @@ pub async fn file_request(
 }
 
 /// The route of a batch tool whose `prepare` turns its arguments into the job request, asking the
-/// user through the call's questioner where it must. A failure to read the arguments or to prepare
-/// the request answers with an `isError` result and a question with an `input_required` one; in
-/// either case no job, and so no task, is created.
+/// user through the call's questioner where it must; it gets the call's context too. A failure to
+/// read the arguments or to prepare the request answers with an `isError` result and a question
+/// with an `input_required` one; in either case no job, and so no task, is created.
 fn batch_route<A, F, Fut>(
 	definition: &Definition,
 	service: &Arc<dyn LocationService>,
@@ -234,7 +244,7 @@ fn batch_route<A, F, Fut>(
 ) -> ToolRoute<LocationMcpServer>
 where
 	A: DeserializeOwned + JsonSchema + Send + 'static,
-	F: Fn(Questioner, A) -> Fut + Clone + Send + Sync + 'static,
+	F: Fn(Questioner, RequestContext<RoleServer>, A) -> Fut + Clone + Send + Sync + 'static,
 	Fut: Future<Output = Result<PreparedBatch, Halt>> + Send + 'static,
 {
 	let tool = declare::<A, BatchOutput>(definition);
@@ -250,13 +260,16 @@ where
 		      context: RequestContext<RoleServer>,
 		      RequestState(state): RequestState,
 		      InputResponses(responses): InputResponses| {
-			let (service, batches, prepare) =
-				(Arc::clone(&service), batches.clone(), prepare.clone());
+			let (service, batches, prepare) = (
+				service_for(&service, &context),
+				batches.clone(),
+				prepare.clone(),
+			);
 			let call = Call::new(name, arguments.clone(), &context, state, responses);
 			let questioner = Questioner::new(&states, call);
 			async move {
 				let request = match decode(arguments) {
-					Ok(arguments) => prepare(questioner, arguments).await,
+					Ok(arguments) => prepare(questioner, context.clone(), arguments).await,
 					Err(failure) => Err(failure.into()),
 				};
 				match request {
@@ -269,7 +282,8 @@ where
 }
 
 /// A task for a 2026-07-28 request whose client declares the Tasks extension; for any other
-/// request, the result once the job ends, with progress notifications while it runs.
+/// request, the result once the job ends, with progress notifications while it runs. A legacy
+/// session is told in its log when the job is submitted and when it ends.
 async fn run(
 	service: &dyn LocationService,
 	batches: &Batches,
@@ -287,10 +301,13 @@ async fn run(
 			Err(error) => CallToolResult::from(ToolFailure::service(&error, subject)).into(),
 		};
 	}
-	let outcome = batches
+	let job = batches
 		.watcher
-		.run(request, progress(context), context.ct.clone())
-		.await;
+		.run(request, progress(context), context.ct.clone());
+	let outcome = match SessionState::of(context) {
+		Some(session) => session.log.job(request.points.len(), job).await,
+		None => job.await,
+	};
 	let result = match outcome {
 		Ok(Outcome::Completed(job)) => match inline_points(service, &job).await {
 			Ok(points) => result::completed(&job, points),

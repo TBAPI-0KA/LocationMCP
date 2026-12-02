@@ -24,6 +24,6 @@
 
 ## 7. Commit "Add legacy sampling, roots and logging" — archives `add-legacy-features` and this change
 
-- [ ] 7.1 Implement `add-legacy-features` and archive it
-- [ ] 7.2 Mark stage 3 done in `openspec/ROADMAP.md`
-- [ ] 7.3 Archive `mcp-server`
+- [x] 7.1 Implement `add-legacy-features` and archive it
+- [x] 7.2 Mark stage 3 done in `openspec/ROADMAP.md`
+- [x] 7.3 Archive `mcp-server`

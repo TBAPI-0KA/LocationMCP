@@ -91,17 +91,23 @@ async fn an_unknown_tool_is_a_protocol_error_in_both_eras() {
 }
 
 #[tokio::test]
-async fn both_eras_declare_the_same_capabilities_and_match_their_snapshot() {
+async fn both_eras_declare_the_same_capabilities_but_logging_which_initialize_alone_declares() {
 	let mut declared = Vec::new();
 	for era in ERAS {
 		let client = connect_without_service(era).await;
 		let info = client.peer_info().expect("server peer info");
 		declared.push(serde_json::to_value(&info.capabilities).expect("capabilities"));
 	}
-	assert_eq!(declared[0], declared[1]);
+	let [discovered, mut initialized] = <[_; 2]>::try_from(declared).expect("two eras");
+	let logging = initialized
+		.as_object_mut()
+		.expect("an object")
+		.remove("logging");
+	assert_eq!(logging, Some(serde_json::json!({})));
+	assert_eq!(discovered, initialized);
 	assert_eq!(
-		declared[0]["extensions"]["io.modelcontextprotocol/tasks"],
+		discovered["extensions"]["io.modelcontextprotocol/tasks"],
 		serde_json::json!({})
 	);
-	insta::assert_json_snapshot!("server_capabilities", declared[0]);
+	insta::assert_json_snapshot!("server_capabilities", discovered);
 }

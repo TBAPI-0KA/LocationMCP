@@ -23,6 +23,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
 	LocationMcpServer,
@@ -30,6 +31,7 @@ use crate::{
 		questioner::{Call, Questioner},
 		state::RequestStates,
 	},
+	legacy::{logging::service_for, sampling::Sampler},
 	resources::place_link,
 };
 use errors::ToolFailure;
@@ -44,6 +46,8 @@ enum Effect {
 	Creates,
 	/// Destructive and idempotent: changes or removes data, the same way on every repetition.
 	Changes,
+	/// Destructive and not idempotent: replaces data with a value that may differ on each call.
+	Rewrites,
 }
 
 impl Effect {
@@ -52,6 +56,7 @@ impl Effect {
 			Self::Reads => (true, false, true),
 			Self::Creates => (false, false, false),
 			Self::Changes => (false, true, true),
+			Self::Rewrites => (false, true, false),
 		};
 		ToolAnnotations::new()
 			.read_only(read_only)
@@ -117,6 +122,7 @@ where
 	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
 	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
 {
+	let run = move |service, _: RequestContext<RoleServer>, arguments| run(service, arguments);
 	build_route(definition, service, run, |_| Vec::new())
 }
 
@@ -133,11 +139,35 @@ where
 	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
 	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
 {
-	build_route(definition, service, run, |output: &O| {
-		output.linked_places().into_iter().map(place_link).collect()
-	})
+	let run = move |service, _: RequestContext<RoleServer>, arguments| run(service, arguments);
+	build_route(definition, service, run, links::<O>)
 }
 
+/// [`linked_route`] for a tool whose handler `run` asks the client's model: it takes the call's
+/// sampler and cancellation too.
+fn sampling_route<A, F, Fut>(
+	definition: &Definition,
+	service: &Arc<dyn LocationService>,
+	run: F,
+) -> ToolRoute<LocationMcpServer>
+where
+	A: DeserializeOwned + JsonSchema + Send + 'static,
+	F: Fn(Arc<dyn LocationService>, Arc<dyn Sampler>, CancellationToken, A) -> Fut
+		+ Copy
+		+ Send
+		+ Sync
+		+ 'static,
+	Fut: Future<Output = Result<Place, ToolFailure>> + Send + 'static,
+{
+	let run = move |service, context: RequestContext<RoleServer>, arguments| {
+		run(service, Arc::new(context.peer), context.ct, arguments)
+	};
+	build_route(definition, service, run, links::<Place>)
+}
+
+/// The route of every tool that cannot ask the user: `run` takes the service, the call's context
+/// and the arguments. For a legacy call the service tells the call's session of outages and place
+/// changes.
 fn build_route<A, O, F, Fut>(
 	definition: &Definition,
 	service: &Arc<dyn LocationService>,
@@ -147,24 +177,36 @@ fn build_route<A, O, F, Fut>(
 where
 	A: DeserializeOwned + JsonSchema + Send + 'static,
 	O: Serialize + JsonSchema + Send + 'static,
-	F: Fn(Arc<dyn LocationService>, A) -> Fut + Copy + Send + Sync + 'static,
+	F: Fn(Arc<dyn LocationService>, RequestContext<RoleServer>, A) -> Fut
+		+ Copy
+		+ Send
+		+ Sync
+		+ 'static,
 	Fut: Future<Output = Result<O, ToolFailure>> + Send + 'static,
 {
 	let tool = declare::<A, O>(definition);
 	let service = Arc::clone(service);
-	ToolRoute::new(tool, move |arguments: JsonObject| {
-		let service = Arc::clone(&service);
-		async move {
-			let outcome = match decode(arguments) {
-				Ok(arguments) => run(service, arguments).await,
-				Err(failure) => Err(failure),
-			};
-			match outcome {
-				Ok(output) => success(&output, links(&output)),
-				Err(failure) => Ok(CallToolResult::from(failure)),
+	ToolRoute::new(
+		tool,
+		move |arguments: JsonObject, context: RequestContext<RoleServer>| {
+			let service = service_for(&service, &context);
+			async move {
+				let outcome = match decode(arguments) {
+					Ok(arguments) => run(service, context, arguments).await,
+					Err(failure) => Err(failure),
+				};
+				match outcome {
+					Ok(output) => success(&output, links(&output)),
+					Err(failure) => Ok(CallToolResult::from(failure)),
+				}
 			}
-		}
-	})
+		},
+	)
+}
+
+/// A `resource_link` for each place `output` holds.
+fn links<O: LinkedPlaces>(output: &O) -> Vec<Resource> {
+	output.linked_places().into_iter().map(place_link).collect()
 }
 
 /// The route of a tool whose handler `run` may ask the user: it takes the call's questioner too,
@@ -189,7 +231,7 @@ where
 		      context: RequestContext<RoleServer>,
 		      RequestState(state): RequestState,
 		      InputResponses(responses): InputResponses| {
-			let service = Arc::clone(&service);
+			let service = service_for(&service, &context);
 			let call = Call::new(name, arguments.clone(), &context, state, responses);
 			let questioner = Questioner::new(&states, call);
 			async move {

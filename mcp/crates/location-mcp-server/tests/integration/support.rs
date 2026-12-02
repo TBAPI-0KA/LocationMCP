@@ -1,6 +1,6 @@
 //! Shared helpers: the handler over an in-memory duplex, a client of either era, bounded waits.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, io, path::Path, sync::Arc, time::Duration};
 
 use location_client::service::{LocationService, MockLocationService};
 use location_mcp_server::{
@@ -228,4 +228,17 @@ pub async fn eventually(what: &str, condition: impl Fn() -> bool) {
 		}
 	})
 	.await;
+}
+
+/// Links the directory `link` to `target`: a directory junction on Windows, which needs no
+/// privilege there, unlike a symbolic link.
+#[cfg(windows)]
+pub fn link_directory(target: &Path, link: &Path) -> io::Result<()> {
+	junction::create(target, link)
+}
+
+/// Links the directory `link` to `target` with a symbolic link.
+#[cfg(unix)]
+pub fn link_directory(target: &Path, link: &Path) -> io::Result<()> {
+	std::os::unix::fs::symlink(target, link)
 }

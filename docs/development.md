@@ -291,6 +291,32 @@ A `requestState` is signed with HMAC-SHA256 and holds only the question's name. 
 
 Claude Code shows each question as a dialog in the terminal, in both protocol eras. Ask, for example, "Convert latitude 48.8606, longitude 2.3376 to ENU" without naming an origin, or for the deletion of a saved place.
 
+## Deprecated features
+
+MCP 2026-07-28 deprecates logging, sampling and roots through SEP-2577: they still work, but new implementations should not adopt them. The server offers them only to clients that negotiate an earlier revision, 2025-11-25 included, and nothing on the 2026-07-28 path depends on them. A 2026-07-28 client is not offered `describe_place`, finds no `logging` in `server/discover`, receives no log message whatever `io.modelcontextprotocol/logLevel` its `_meta` carries, and is never asked for its roots.
+
+| Feature  | What it does here, for 2025-11-25 clients                                                 | The migration SEP-2577 recommends                              |
+| -------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Logging  | `notifications/message` from the logger `location-mcp`, at the level each session sets.   | stderr, where the server already writes its structured logs.   |
+| Sampling | `describe_place` asks the client's model for a one-sentence description of a saved place. | Calling a model API directly.                                  |
+| Roots    | `convert_file` also reads the files inside the `file://` roots the client declares.       | Tool parameters or server configuration: here `[files] roots`. |
+
+**Logging.** `initialize` declares `logging`. `logging/setLevel` sets the level of the session, `info` until the client sets one, and the session receives no message below it:
+
+- `debug`: each tool call, with the size of its arguments in bytes.
+- `info`: a batch job of the session's call, when it is submitted with its point count, and when it ends with how and after how many milliseconds; a place that the session's call creates, updates or deletes.
+- `warning`: the service unreachable during the session's call; and, to every legacy session, the service's event stream disconnecting or connecting. Such a warning waits in the session's queue with its notifications, and one still waiting gives way to the next, so a session that falls behind learns where the stream stands.
+
+No message carries the arguments or the results of a call.
+
+**Sampling.** `describe_place` takes the `id` of a saved place and is listed only to a client that declared `sampling`; for any other client it does not exist, and a call is an unknown tool. It reads the place, sends `sampling/createMessage` with a system prompt asking for one factual sentence as a gazetteer would give it, the place as JSON in one user message, and a limit of 200 tokens, then stores the trimmed text as the place's description and returns the updated place. A refusal, an answer without text, and a text the service rejects store nothing and end in an `isError` result. It is not read-only, destructive, not idempotent and closed-world.
+
+**Roots.** For a client that declared `roots`, `convert_file` sends `roots/list` on its first call of the session and keeps the answer until the client sends `notifications/roots/list_changed`. The local directories of the `file://` roots are allowed next to `[files] roots`, with the same checks: canonicalization with every link resolved, containment, a regular file, the limits. Roots of other schemes and directories that do not exist are ignored, and a client that does not answer within 10 seconds has no roots for that call. Calls do not wait for each other's request, and a call cancelled while the client answers stops at once, without reading its file or creating a job. The completion of the `path` argument of `convert-file` keeps to `[files] roots`.
+
+A client's roots are paths of its machine. The Compose container sees none of them, so they widen only the native binary for stdio hosts.
+
+The integration tests drive all three through an rmcp client in both protocol eras. A host on 2025-11-25 that supports them shows them too. Claude Code, started with `MCP_PROTOCOL_NEGOTIATION=legacy`, documents roots only: it answers `roots/list` with its launch directory and the added directories, so `location-stdio` converts coordinate files below them. Its documentation says nothing of sampling or logging.
+
 ## Running from source
 
 The service needs the Compose database, and both apps use the same ports as their containers. If the stack is up, stop just its app containers; otherwise start just PostgreSQL:
@@ -387,7 +413,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks and prompts in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks, prompts and deprecated features in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -409,7 +435,7 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap`, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` with `integration__tools__tool_listing_with_sampling.snap` next to it, the listing of a legacy client that declared sampling, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

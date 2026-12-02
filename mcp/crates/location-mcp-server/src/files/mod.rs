@@ -25,10 +25,16 @@ use location_client::conversions::SourcePoints;
 pub trait FileAccess: Send + Sync {
 	/// The points of the file at `path`, relative to the working directory or absolute: a regular
 	/// file inside an allowed directory, within the size and point limits, in a supported format.
+	/// `client_roots`, the roots a legacy client declared, are allowed for this read too; those
+	/// that do not exist are left out.
 	///
 	/// # Errors
 	/// See [`FileError`].
-	async fn read_points(&self, path: &str) -> Result<FilePoints, FileError>;
+	async fn read_points(
+		&self,
+		path: &str,
+		client_roots: &[PathBuf],
+	) -> Result<FilePoints, FileError>;
 
 	/// The server's working directory, canonical, which relative paths are taken from.
 	fn working_dir(&self) -> PathBuf;

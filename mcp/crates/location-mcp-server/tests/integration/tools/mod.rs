@@ -22,12 +22,12 @@ use location_mcp_server::{
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
 	tools::errors::SERVICE_UNAVAILABLE,
 };
-use rmcp::model::{CacheScope, ResultType, Tool};
+use rmcp::model::{CacheScope, ResultType, SamplingCapability, Tool};
 use serde_json::{Value, json};
 
 use crate::support::{
 	ERAS, Era, call, connect, connect_client, connect_without_service, error_text, request_states,
-	serve, structured, within,
+	serve, spawn_server, structured, within,
 };
 
 /// The listing's order: by name.
@@ -137,6 +137,38 @@ async fn the_listing_is_the_same_in_both_eras_and_matches_its_snapshot() {
 	let modern = list(Era::Modern).await;
 	assert_eq!(list(Era::Legacy).await, modern);
 	insta::assert_json_snapshot!("tool_listing", modern);
+}
+
+#[tokio::test]
+async fn a_legacy_client_with_sampling_also_gets_describe_place_and_its_listing_matches_its_snapshot()
+ {
+	let service: Arc<dyn LocationService> = Arc::new(MockLocationService::new());
+	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
+	let mut config = Era::Legacy.client_config();
+	config.capabilities.sampling = Some(SamplingCapability::default());
+	let client = connect_client(spawn_server(&service, &hub), Era::Legacy, config).await;
+	let tools = within("list tools", client.list_all_tools())
+		.await
+		.expect("tool listing");
+	let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+	let mut expected = TOOL_NAMES.to_vec();
+	expected.push("describe_place");
+	expected.sort_unstable();
+	assert_eq!(names, expected);
+	let annotations = tool(&tools, "describe_place")
+		.annotations
+		.clone()
+		.expect("annotations");
+	assert_eq!(
+		(
+			annotations.read_only_hint,
+			annotations.destructive_hint,
+			annotations.idempotent_hint,
+			annotations.open_world_hint,
+		),
+		(Some(false), Some(true), Some(false), Some(false))
+	);
+	insta::assert_json_snapshot!("tool_listing_with_sampling", tools);
 }
 
 #[tokio::test]
@@ -290,7 +322,7 @@ async fn every_tool_answers_one_sentence_naming_no_address_while_the_service_is_
 		.returning(|_| Err(ServiceError::Unavailable));
 	let service: Arc<dyn LocationService> = Arc::new(service);
 	let mut files = MockFileAccess::new();
-	files.expect_read_points().returning(|_| {
+	files.expect_read_points().returning(|_, _| {
 		Ok(FilePoints {
 			points: SourcePoints::Llh(vec![LlhPoint {
 				latitude: 48.8584,

@@ -18,7 +18,7 @@ use rmcp::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::resources::uri::ResourceUri;
+use crate::{legacy::SessionState, resources::uri::ResourceUri};
 
 /// A listen stream the hub holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,8 +58,9 @@ pub trait NotificationTarget: Send + Sync {
 }
 
 /// The listeners of change notifications, shared by every handler clone: the listen streams of
-/// 2026-07-28 clients and the sessions of earlier revisions. Nothing here waits for a client: a
-/// notification is queued for each of its recipients and sent from there.
+/// 2026-07-28 clients and the sessions of earlier revisions, with what those keep for the
+/// deprecated features. Nothing here waits for a client: a notification is queued for each of its
+/// recipients and sent from there.
 #[cfg_attr(feature = "mocks", mockall::automock)]
 pub trait SubscriptionHub: Send + Sync {
 	/// The hub's position: how many notifications it has sent so far.
@@ -79,11 +80,15 @@ pub trait SubscriptionHub: Send + Sync {
 	/// Removes a listen stream; nothing more is sent to it.
 	fn remove_listener(&self, id: ListenerId);
 
-	/// Registers the session of a client of an earlier revision, subscribed to nothing yet.
-	fn open_session(&self, target: Arc<dyn NotificationTarget>) -> SessionId;
+	/// Registers the session of a client of an earlier revision, subscribed to nothing yet, with
+	/// what it keeps for the deprecated features.
+	fn open_session(&self, target: Arc<dyn NotificationTarget>, state: SessionState) -> SessionId;
 
 	/// Removes a session; nothing more is sent to it.
 	fn close_session(&self, id: SessionId);
+
+	/// What a session keeps for the deprecated features; `None` once it is removed.
+	fn session_state(&self, id: SessionId) -> Option<SessionState>;
 
 	/// Adds `uri` to the URIs the session follows.
 	fn subscribe(&self, session: SessionId, uri: &str);
@@ -101,6 +106,10 @@ pub trait SubscriptionHub: Send + Sync {
 	/// Sends `notifications/resources/updated` for `uri` to every listen stream and session that
 	/// follows it.
 	fn updated(&self, uri: &str);
+
+	/// Tells every session, in its log, that the event feed disconnected or, with `connected`,
+	/// that it connected.
+	fn feed_changed(&self, connected: bool);
 }
 
 /// The part of a `subscriptions/listen` filter the server honors: `resourcesListChanged`, and

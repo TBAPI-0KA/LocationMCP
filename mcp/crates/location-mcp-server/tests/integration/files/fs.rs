@@ -62,7 +62,7 @@ fn outside_roots(tree: &Tree) -> FileError {
 async fn a_file_inside_the_root_is_read_as_points() {
 	let tree = Tree::new();
 	let path = write(&tree.root.join("nested/points.csv"), CSV);
-	let points = tree.access().read_points(&path).await;
+	let points = tree.access().read_points(&path, &[]).await;
 	assert_eq!(
 		points.map(|file| file.points),
 		Ok(SourcePoints::Llh(vec![LlhPoint {
@@ -79,7 +79,7 @@ async fn a_relative_path_resolves_against_the_working_directory() {
 	write(&tree.root.join("points.csv"), CSV);
 	let working_directory = std::env::current_dir().expect("working directory");
 	let relative = pathdiff(&tree.root.join("points.csv"), &working_directory);
-	let points = tree.access().read_points(&relative).await;
+	let points = tree.access().read_points(&relative, &[]).await;
 	assert_eq!(points.map(|file| file.points.len()), Ok(1), "{relative}");
 }
 
@@ -96,7 +96,7 @@ async fn dot_dot_segments_out_of_the_root_name_the_allowed_directories() {
 		.join("secret.csv");
 	let error = tree
 		.access()
-		.read_points(path.to_str().unwrap())
+		.read_points(path.to_str().unwrap(), &[])
 		.await
 		.unwrap_err();
 	assert_eq!(error, outside_roots(&tree));
@@ -122,7 +122,7 @@ async fn a_symbolic_link_out_of_the_root_names_the_allowed_directories() {
 	}
 	let error = tree
 		.access()
-		.read_points(link.to_str().unwrap())
+		.read_points(link.to_str().unwrap(), &[])
 		.await
 		.unwrap_err();
 	assert_eq!(error, outside_roots(&tree));
@@ -136,7 +136,7 @@ async fn a_junction_out_of_the_root_names_the_allowed_directories() {
 	let tree = Tree::new();
 	write(&tree.outside.join("secret.csv"), CSV);
 	let junction = tree.root.join("escape");
-	if let Err(error) = junction::create(&tree.outside, &junction) {
+	if let Err(error) = crate::support::link_directory(&tree.outside, &junction) {
 		eprintln!("skipped: cannot create a junction here: {error}");
 		return;
 	}
@@ -144,7 +144,7 @@ async fn a_junction_out_of_the_root_names_the_allowed_directories() {
 	for path in [junction.join("secret.csv"), junction.join("missing.csv")] {
 		let error = tree
 			.access()
-			.read_points(path.to_str().unwrap())
+			.read_points(path.to_str().unwrap(), &[])
 			.await
 			.unwrap_err();
 		assert_eq!(error, outside_roots(&tree), "{}", path.display());
@@ -157,7 +157,7 @@ async fn a_directory_is_not_a_regular_file() {
 	let directory = tree.root.join("nested");
 	let error = tree
 		.access()
-		.read_points(directory.to_str().unwrap())
+		.read_points(directory.to_str().unwrap(), &[])
 		.await
 		.unwrap_err();
 	assert_eq!(error, FileError::NotAFile);
@@ -169,7 +169,7 @@ async fn a_missing_file_inside_the_root_is_not_found() {
 	let path = tree.root.join("nested/missing.csv");
 	let error = tree
 		.access()
-		.read_points(path.to_str().unwrap())
+		.read_points(path.to_str().unwrap(), &[])
 		.await
 		.unwrap_err();
 	assert_eq!(error, FileError::NotFound);
@@ -189,7 +189,7 @@ async fn a_missing_file_outside_the_root_tells_nothing_of_its_directory() {
 	] {
 		let error = tree
 			.access()
-			.read_points(path.to_str().unwrap())
+			.read_points(path.to_str().unwrap(), &[])
 			.await
 			.unwrap_err();
 		assert_eq!(error, outside_roots(&tree), "{}", path.display());
@@ -202,7 +202,7 @@ async fn a_file_over_max_bytes_is_refused() {
 	let big = format!("latitude,longitude\n{}", "48.8584,2.2945\n".repeat(80));
 	assert!(big.len() as u64 > MAX_BYTES);
 	let path = write(&tree.root.join("big.csv"), &big);
-	let error = tree.access().read_points(&path).await.unwrap_err();
+	let error = tree.access().read_points(&path, &[]).await.unwrap_err();
 	assert_eq!(
 		error,
 		FileError::TooLarge {
@@ -216,7 +216,7 @@ async fn a_file_over_max_points_is_refused() {
 	let tree = Tree::new();
 	let text = format!("latitude,longitude\n{}", "1,2\n".repeat(MAX_POINTS + 1));
 	let path = write(&tree.root.join("many.csv"), &text);
-	let error = tree.access().read_points(&path).await.unwrap_err();
+	let error = tree.access().read_points(&path, &[]).await.unwrap_err();
 	assert_eq!(
 		error,
 		FileError::TooManyPoints {
@@ -232,7 +232,7 @@ async fn a_file_that_is_not_utf8_is_refused() {
 	fs::write(&path, [0xff, 0xfe, 0x00, 0x01]).expect("write a file");
 	let error = tree
 		.access()
-		.read_points(path.to_str().unwrap())
+		.read_points(path.to_str().unwrap(), &[])
 		.await
 		.unwrap_err();
 	assert_eq!(error, FileError::NotText);
@@ -279,7 +279,11 @@ async fn every_sample_reads_with_its_frame_and_point_count() {
 		("landmarks.geojson", Frame::Llh, 12),
 		("grid-1000.csv", Frame::Llh, 1000),
 	] {
-		let points = access.read_points(&sample(name)).await.expect(name).points;
+		let points = access
+			.read_points(&sample(name), &[])
+			.await
+			.expect(name)
+			.points;
 		assert_eq!((points.frame(), points.len()), (frame, count), "{name}");
 	}
 }

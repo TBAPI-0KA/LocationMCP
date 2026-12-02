@@ -20,10 +20,13 @@ use location_client::{
 	places::Place,
 	service::{LocationService, MockLocationService},
 };
-use location_mcp_server::subscriptions::{
-	ListenerId, Listening, NotificationTarget, SessionId, SubscriptionHub,
-	hub::{DELIVERY_TIMEOUT, InMemorySubscriptionHub},
-	relay::EventRelay,
+use location_mcp_server::{
+	legacy::SessionState,
+	subscriptions::{
+		ListenerId, Listening, NotificationTarget, SessionId, SubscriptionHub,
+		hub::{DELIVERY_TIMEOUT, InMemorySubscriptionHub},
+		relay::EventRelay,
+	},
 };
 use rmcp::{
 	ClientHandler, RoleClient, ServiceError,
@@ -284,12 +287,16 @@ impl SubscriptionHub for ChangingWhileAcknowledged {
 		self.0.remove_listener(id);
 	}
 
-	fn open_session(&self, target: Arc<dyn NotificationTarget>) -> SessionId {
-		self.0.open_session(target)
+	fn open_session(&self, target: Arc<dyn NotificationTarget>, state: SessionState) -> SessionId {
+		self.0.open_session(target, state)
 	}
 
 	fn close_session(&self, id: SessionId) {
 		self.0.close_session(id);
+	}
+
+	fn session_state(&self, id: SessionId) -> Option<SessionState> {
+		self.0.session_state(id)
 	}
 
 	fn subscribe(&self, session: SessionId, uri: &str) {
@@ -310,6 +317,10 @@ impl SubscriptionHub for ChangingWhileAcknowledged {
 
 	fn updated(&self, uri: &str) {
 		self.0.updated(uri);
+	}
+
+	fn feed_changed(&self, connected: bool) {
+		self.0.feed_changed(connected);
 	}
 }
 

@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::{
 	Definition, Effect, Halt, LinkedPlaces, asking_route,
 	errors::{Subject, ToolFailure},
-	linked_route,
+	linked_route, sampling_route,
 };
 use crate::{
 	LocationMcpServer,
@@ -23,6 +23,7 @@ use crate::{
 		questioner::{Asked, Questioner},
 		state::RequestStates,
 	},
+	legacy::sampling::describe_place,
 };
 
 /// The page size when a call names none, as in the service.
@@ -46,6 +47,12 @@ pub fn router(
 		.with_route(linked_route(&UPDATE_PLACE, service, update_place))
 		// The place is gone once deleted, so its result links nothing.
 		.with_route(asking_route(&DELETE_PLACE, service, states, delete_place))
+}
+
+/// The route of `describe_place`, which only legacy clients that declared sampling are offered.
+#[must_use]
+pub fn sampling_router(service: &Arc<dyn LocationService>) -> ToolRouter<LocationMcpServer> {
+	ToolRouter::new().with_route(sampling_route(&DESCRIBE_PLACE, service, describe_place))
 }
 
 const LIST_PLACES: Definition = Definition {
@@ -95,6 +102,16 @@ const DELETE_PLACE: Definition = Definition {
 		where the client can ask. Returns `deleted`, false when the user did not confirm, and \
 		`place`: the place as it was before the deletion, or as it is when it was not deleted.",
 	effect: Effect::Changes,
+};
+
+const DESCRIBE_PLACE: Definition = Definition {
+	name: "describe_place",
+	title: "Describe place",
+	description: "Asks the client's model for one factual sentence about the saved place with `id`, \
+		as a gazetteer would give it, and stores the sentence as the place's description, replacing \
+		any earlier one. Returns the updated place, with its latitude and longitude in degrees and \
+		height in meters on the WGS 84 datum.",
+	effect: Effect::Rewrites,
 };
 
 /// The arguments of `list_places`.

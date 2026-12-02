@@ -635,7 +635,7 @@ async fn an_enu_file_without_origin_is_refused_once_parsed_and_creates_no_job() 
 		// Only the file tells that its frame is ENU, so it is read; the service mock has no
 		// expectations, so a job would fail the test.
 		let mut files = MockFileAccess::new();
-		files.expect_read_points().times(1).returning(|_| {
+		files.expect_read_points().times(1).returning(|_, _| {
 			Ok(FilePoints {
 				points: SourcePoints::Enu(vec![EnuPoint {
 					east: 1.0,

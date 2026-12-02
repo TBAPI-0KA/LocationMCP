@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{ListenerId, Listening, NotificationTarget, SessionId, SubscriptionHub, Undelivered};
+use crate::legacy::SessionState;
 
 /// How long one notification may take to reach its recipient. A listen stream that does not take
 /// it in time is dropped like one whose send failed; a legacy session misses that notification
@@ -27,9 +28,10 @@ pub const REPLAY_CAPACITY: usize = 64;
 /// session, has an outbox of its own: the notifications pending for it, oldest first, which a task
 /// of its own sends one at a time, each bounded by [`DELIVERY_TIMEOUT`]. A notification still
 /// pending for a recipient is not added again, so an outbox holds at most one list change and one
-/// update per URI. The hub only fills the outboxes and never waits for a client, so a client slow
-/// to take its notifications delays no other. A listen stream whose send fails or times out is
-/// dropped; a legacy session misses that notification and stays until it closes.
+/// update per URI, and for a session one feed warning, which holds the feed's latest state. The hub
+/// only fills the outboxes and never waits for a client, so a client slow to take its notifications
+/// delays no other. A listen stream whose send fails or times out is dropped; a legacy session
+/// misses that notification and stays until it closes.
 #[derive(Default)]
 pub struct InMemorySubscriptionHub {
 	/// Shared with the tasks of the outboxes, which hold it weakly.
@@ -56,11 +58,13 @@ struct ListenStream {
 	outbox: Outbox,
 }
 
-/// The session of a client of an earlier revision: where its notifications go and the URIs it
-/// subscribed to. Sessions always receive list changes.
+/// The session of a client of an earlier revision: where its notifications go, the URIs it
+/// subscribed to, and what it keeps for the deprecated features. Sessions always receive list
+/// changes.
 struct LegacySession {
 	target: Arc<dyn NotificationTarget>,
 	uris: HashSet<String>,
+	state: SessionState,
 	outbox: Outbox,
 }
 
@@ -81,9 +85,12 @@ enum Sent {
 enum Key {
 	ListChanged,
 	Updated(String),
+	/// The warning to a session's log that the event feed disconnected or connected.
+	FeedChanged,
 }
 
-/// One send to a recipient, made when its outbox's task gets to it.
+/// One send of a notification or a log message to a recipient, made when its outbox's task gets
+/// to it.
 type Delivery = BoxFuture<'static, Result<(), Undelivered>>;
 
 /// A recipient's outbox: its pending sends, oldest first and at most one per key, and the task
@@ -108,11 +115,16 @@ impl Outbox {
 		}
 	}
 
-	/// Queues the send that `send` makes for `key`, unless one for `key` is pending already.
+	/// Queues the send that `send` makes for `key`, unless one for `key` is pending already; a
+	/// pending feed warning takes the newer state instead, and keeps its turn.
 	fn push(&mut self, key: Key, send: impl FnOnce() -> Delivery) {
-		if self.pending.iter().all(|(pending, _)| *pending != key) {
-			self.pending.push_back((key, send()));
-			self.wake.notify_one();
+		match self.pending.iter_mut().find(|(pending, _)| *pending == key) {
+			Some((Key::FeedChanged, pending)) => *pending = send(),
+			Some(_) => {}
+			None => {
+				self.pending.push_back((key, send()));
+				self.wake.notify_one();
+			}
 		}
 	}
 }
@@ -274,20 +286,26 @@ impl SubscriptionHub for InMemorySubscriptionHub {
 		self.state().listeners.remove(&id);
 	}
 
-	fn open_session(&self, target: Arc<dyn NotificationTarget>) -> SessionId {
-		let mut state = self.state();
-		let id = SessionId(state.next_id());
+	fn open_session(&self, target: Arc<dyn NotificationTarget>, state: SessionState) -> SessionId {
+		let mut hub = self.state();
+		let id = SessionId(hub.next_id());
 		let session = LegacySession {
 			target,
 			uris: HashSet::new(),
+			state,
 			outbox: self.outbox(Recipient::Session(id)),
 		};
-		state.sessions.insert(id, session);
+		hub.sessions.insert(id, session);
 		id
 	}
 
 	fn close_session(&self, id: SessionId) {
 		self.state().sessions.remove(&id);
+	}
+
+	fn session_state(&self, id: SessionId) -> Option<SessionState> {
+		let hub = self.state();
+		hub.sessions.get(&id).map(|session| session.state.clone())
 	}
 
 	fn subscribe(&self, session: SessionId, uri: &str) {
@@ -343,6 +361,15 @@ impl SubscriptionHub for InMemorySubscriptionHub {
 		for session in sessions.filter(|session| session.uris.contains(uri)) {
 			session.outbox.push(Key::Updated(uri.to_owned()), || {
 				session.target.resource_updated(uri)
+			});
+		}
+	}
+
+	fn feed_changed(&self, connected: bool) {
+		let mut state = self.state();
+		for session in state.sessions.values_mut() {
+			session.outbox.push(Key::FeedChanged, || {
+				session.state.log.feed_changed(connected)
 			});
 		}
 	}

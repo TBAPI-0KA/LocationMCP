@@ -3,6 +3,7 @@
 pub mod batch;
 pub mod elicitation;
 pub mod files;
+pub mod legacy;
 pub mod prompts;
 pub mod resources;
 pub mod subscriptions;
@@ -27,17 +28,19 @@ use rmcp::{
 		CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams,
 		CompleteRequestParams, CompleteResult, DiscoverResult, GetPromptRequestParams,
 		GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, InitializeRequestParams,
-		InitializeResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
-		ListToolsResult, PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams,
-		ReadResourceResponse, ServerCapabilities, ServerConfig, SubscribeRequestParams,
-		SubscriptionFilter, UnsubscribeRequestParams, UpdateTaskParams,
+		InitializeResult, JsonObject, ListPromptsResult, ListResourceTemplatesResult,
+		ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+		ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
+		SetLevelRequestMethod, SubscribeRequestParams, SubscriptionFilter,
+		UnsubscribeRequestParams, UpdateTaskParams,
 	},
-	service::{MaybeSendFuture, RequestContext, SubscriptionContext},
+	service::{MaybeSendFuture, NotificationContext, RequestContext, SubscriptionContext},
 };
 
 use batch::Batches;
 use elicitation::state::RequestStates;
 use files::FileAccess;
+use legacy::{SessionState, logging::SetLevelParams};
 use resources::uri::ResourceUri;
 use subscriptions::{SessionId, SubscriptionHub, accepted_filter};
 
@@ -97,6 +100,8 @@ pub(crate) fn is_modern(version: Option<&ProtocolVersion>) -> bool {
 pub struct LocationMcpServer {
 	version: String,
 	tools: Arc<ToolRouter<Self>>,
+	/// `tools` and `describe_place`, for a legacy client that declared sampling.
+	sampling_tools: Arc<ToolRouter<Self>>,
 	prompts: Arc<PromptRouter<Self>>,
 	service: Arc<dyn LocationService>,
 	subscriptions: Arc<dyn SubscriptionHub>,
@@ -121,13 +126,14 @@ impl LocationMcpServer {
 		batches: &Batches,
 		states: &RequestStates,
 	) -> Self {
+		let tools = tools::geodesy::router(service, states)
+			+ tools::places::router(service, states)
+			+ tools::batch::router(service, batches, states);
+		let sampling_tools = tools.clone() + tools::places::sampling_router(service);
 		Self {
 			version: version.into(),
-			tools: Arc::new(
-				tools::geodesy::router(service, states)
-					+ tools::places::router(service, states)
-					+ tools::batch::router(service, batches, states),
-			),
+			tools: Arc::new(tools),
+			sampling_tools: Arc::new(sampling_tools),
 			prompts: Arc::new(prompts::router(service)),
 			service: Arc::clone(service),
 			subscriptions: Arc::clone(subscriptions),
@@ -143,10 +149,33 @@ impl LocationMcpServer {
 		self.session
 			.0
 			.get_or_init(|| SessionRegistration {
-				id: self.subscriptions.open_session(Arc::new(peer.clone())),
+				id: self.subscriptions.open_session(
+					Arc::new(peer.clone()),
+					SessionState::new(Arc::new(peer.clone())),
+				),
 				hub: Arc::clone(&self.subscriptions),
 			})
 			.id
+	}
+
+	/// What the legacy session of a request of an earlier revision keeps for the deprecated
+	/// features; `None` for a 2026-07-28 request, which none of them reaches.
+	fn legacy_session(&self, context: &RequestContext<RoleServer>) -> Option<SessionState> {
+		if is_modern(context.protocol_version().as_ref()) {
+			return None;
+		}
+		self.subscriptions
+			.session_state(self.session(&context.peer))
+	}
+
+	/// The tools the client of `context` is offered: `describe_place` too, for a legacy client
+	/// that declared sampling.
+	fn tools_for(&self, context: &RequestContext<RoleServer>) -> &ToolRouter<Self> {
+		if legacy::sampling::offered(context) {
+			&self.sampling_tools
+		} else {
+			&self.tools
+		}
 	}
 }
 
@@ -223,8 +252,9 @@ impl PendingListens {
 }
 
 impl ServerHandler for LocationMcpServer {
+	/// The capabilities of both eras: `discover` takes `logging` out for 2026-07-28 clients.
 	fn get_info(&self) -> ServerConfig {
-		let capabilities = ServerCapabilities::builder()
+		let mut capabilities = ServerCapabilities::builder()
 			.enable_completions()
 			.enable_prompts()
 			.enable_resources()
@@ -233,6 +263,7 @@ impl ServerHandler for LocationMcpServer {
 			.enable_tools()
 			.enable_tasks()
 			.build();
+		capabilities.logging = Some(JsonObject::new());
 		ServerConfig::new(capabilities)
 			.with_server_info(
 				Implementation::new(SERVER_NAME, self.version.clone()).with_title(SERVER_TITLE),
@@ -252,36 +283,79 @@ impl ServerHandler for LocationMcpServer {
 		ready(self.negotiate_initialize(&request))
 	}
 
+	/// The capabilities without `logging`, which only legacy clients are offered.
 	fn discover(
 		&self,
 		_context: RequestContext<RoleServer>,
 	) -> impl Future<Output = Result<DiscoverResult, ErrorData>> + MaybeSendFuture + '_ {
-		let result = DiscoverResult::from_server_info(
-			self.supported_protocol_versions().into_owned(),
-			self.get_info(),
-		);
+		let mut info = self.get_info();
+		info.capabilities.logging = None;
+		let result =
+			DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), info);
 		ready(Ok(result
 			.with_ttl_ms(LISTING_TTL_MS)
 			.with_cache_scope(CacheScope::Public)))
 	}
 
+	/// Sets the log level of the legacy session; 2026-07-28 clients are offered no logging.
+	fn set_level(
+		&self,
+		request: SetLevelParams,
+		context: RequestContext<RoleServer>,
+	) -> impl Future<Output = Result<(), ErrorData>> + MaybeSendFuture + '_ {
+		if is_modern(context.protocol_version().as_ref()) {
+			return ready(Err(ErrorData::method_not_found::<SetLevelRequestMethod>()));
+		}
+		if let Some(session) = self.legacy_session(&context) {
+			session.log.set_level(&request);
+		}
+		ready(Ok(()))
+	}
+
+	/// The roots the legacy session's client declared are asked again on their next use.
+	fn on_roots_list_changed(
+		&self,
+		_context: NotificationContext<RoleServer>,
+	) -> impl Future<Output = ()> + MaybeSendFuture + '_ {
+		let state = self
+			.session
+			.0
+			.get()
+			.and_then(|registration| self.subscriptions.session_state(registration.id));
+		if let Some(state) = state {
+			state.roots.forget();
+		}
+		ready(())
+	}
+
 	fn list_tools(
 		&self,
 		_request: Option<PaginatedRequestParams>,
-		_context: RequestContext<RoleServer>,
+		context: RequestContext<RoleServer>,
 	) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
 		// Legacy clients get neither hint: rmcp strips them from results to earlier revisions.
-		ready(Ok(ListToolsResult::with_all_items(self.tools.list_all())
-			.with_ttl_ms(LISTING_TTL_MS)
-			.with_cache_scope(CacheScope::Public)))
+		ready(Ok(ListToolsResult::with_all_items(
+			self.tools_for(&context).list_all(),
+		)
+		.with_ttl_ms(LISTING_TTL_MS)
+		.with_cache_scope(CacheScope::Public)))
 	}
 
+	/// A legacy call is logged to its session, and its tools find the session's state in its
+	/// context.
 	async fn call_tool(
 		&self,
 		request: CallToolRequestParams,
-		context: RequestContext<RoleServer>,
+		mut context: RequestContext<RoleServer>,
 	) -> Result<CallToolResponse, ErrorData> {
-		self.tools
+		if let Some(session) = self.legacy_session(&context) {
+			session
+				.log
+				.tool_called(&request.name, request.arguments.as_ref())
+				.await;
+			context.extensions.insert(session);
+		}
+		self.tools_for(&context)
 			.call(ToolCallContext::new(self, request, context))
 			.await
 	}

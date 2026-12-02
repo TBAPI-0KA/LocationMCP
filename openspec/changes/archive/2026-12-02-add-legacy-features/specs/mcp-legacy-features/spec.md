@@ -76,7 +76,7 @@ The server SHALL send log notifications with the logger name `location-mcp`, onl
 
 ### Requirement: Warning messages
 
-The server SHALL send a `warning` log message from `location-mcp` to the legacy session whose tool call finds the service unreachable, and to every legacy session when the event feed disconnects or reconnects.
+The server SHALL send a `warning` log message from `location-mcp` to the legacy session whose tool call finds the service unreachable, and to every legacy session when the event feed disconnects or reconnects. A feed warning still waiting for a session SHALL be replaced by the next one, so that a session that falls behind learns the feed's latest state.
 
 #### Scenario: Service unreachable
 
@@ -87,6 +87,11 @@ The server SHALL send a `warning` log message from `location-mcp` to the legacy 
 
 - **WHEN** the event feed disconnects while two legacy sessions are open
 - **THEN** both receive a warning message, and so does each when it reconnects
+
+#### Scenario: Feed changes while behind
+
+- **WHEN** the event feed disconnects and reconnects while a legacy session's warning about the disconnection is still waiting
+- **THEN** the session receives one warning, which says that the feed is connected
 
 ### Requirement: Describe a place by sampling
 
@@ -133,7 +138,7 @@ The server SHALL list `describe_place` only to a client that negotiated a revisi
 
 ### Requirement: Client roots
 
-For a client that negotiated a revision earlier than 2026-07-28 and declared `roots`, the server SHALL ask `roots/list` once per session when `convert_file` needs it, keep the answer until the client sends `notifications/roots/list_changed`, and ask again on the next use after that. The configured `[files] roots` SHALL apply in every case.
+For a client that negotiated a revision earlier than 2026-07-28 and declared `roots`, the server SHALL ask `roots/list` when `convert_file` needs the roots and none are kept, keep the answer until the client sends `notifications/roots/list_changed`, and ask again on the next use after that. A call SHALL NOT wait for another call's request, and a call cancelled while its client answers SHALL end at once. The configured `[files] roots` SHALL apply in every case.
 
 #### Scenario: Roots asked once
 
@@ -144,6 +149,11 @@ For a client that negotiated a revision earlier than 2026-07-28 and declared `ro
 
 - **WHEN** the client sends `notifications/roots/list_changed` and then calls `convert_file`
 - **THEN** the server sends `roots/list` again
+
+#### Scenario: Cancelled while asked
+
+- **WHEN** a legacy client cancels `convert_file` while the server waits for its answer to `roots/list`
+- **THEN** the call ends at once, without reading the file or creating a job
 
 ### Requirement: Root resolution
 

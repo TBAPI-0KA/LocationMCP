@@ -11,7 +11,8 @@ use async_trait::async_trait;
 
 use super::{FileAccess, FileError, FilePoints, parse};
 
-/// Reads coordinate files below allowed directories, `[files] roots`.
+/// Reads coordinate files below allowed directories: `[files] roots`, and for a read on behalf of a
+/// legacy client its roots, canonicalized at the read.
 ///
 /// A path is made absolute against the working directory and canonicalized with every link
 /// resolved, and only a regular file below a root is read, so neither `..` segments nor links lead
@@ -65,11 +66,25 @@ impl FsFileAccess {
 
 #[async_trait]
 impl FileAccess for FsFileAccess {
-	async fn read_points(&self, path: &str) -> Result<FilePoints, FileError> {
-		let (access, path) = (self.clone(), path.to_owned());
-		tokio::task::spawn_blocking(move || access.read(&path, &access.roots))
-			.await
-			.map_err(|_| FileError::Unreadable)?
+	async fn read_points(
+		&self,
+		path: &str,
+		client_roots: &[PathBuf],
+	) -> Result<FilePoints, FileError> {
+		let (access, path, client_roots) = (self.clone(), path.to_owned(), client_roots.to_vec());
+		tokio::task::spawn_blocking(move || {
+			let mut roots = access.roots.to_vec();
+			for root in client_roots {
+				if let Ok(root) = dunce::canonicalize(root)
+					&& !roots.contains(&root)
+				{
+					roots.push(root);
+				}
+			}
+			access.read(&path, &roots)
+		})
+		.await
+		.map_err(|_| FileError::Unreadable)?
 	}
 
 	fn working_dir(&self) -> PathBuf {

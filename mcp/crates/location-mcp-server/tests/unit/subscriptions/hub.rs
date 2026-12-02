@@ -4,9 +4,15 @@
 use std::{future::pending, sync::Arc};
 
 use futures::future::BoxFuture;
-use location_mcp_server::subscriptions::{
-	Listening, MockNotificationTarget, NotificationTarget, SubscriptionHub, Undelivered,
-	hub::{DELIVERY_TIMEOUT, InMemorySubscriptionHub, REPLAY_CAPACITY},
+use location_mcp_server::{
+	legacy::{
+		SessionState,
+		logging::{FEED_CONNECTED, FEED_DISCONNECTED, MockLogSink},
+	},
+	subscriptions::{
+		Listening, MockNotificationTarget, NotificationTarget, SubscriptionHub, Undelivered,
+		hub::{DELIVERY_TIMEOUT, InMemorySubscriptionHub, REPLAY_CAPACITY},
+	},
 };
 use mockall::Sequence;
 use rmcp::model::SubscriptionFilter;
@@ -17,6 +23,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{JOB_URI, PLACE_URI, RESULT_URI};
+use crate::legacy::text;
 
 type Delivery = BoxFuture<'static, Result<(), Undelivered>>;
 
@@ -53,7 +60,7 @@ fn updated(uri: &str) -> Sent {
 }
 
 /// A send that tells `what` as it starts, then goes on as `then`.
-fn told(tell: &UnboundedSender<Sent>, what: Sent, then: Delivery) -> Delivery {
+fn told<T: Send + 'static>(tell: &UnboundedSender<T>, what: T, then: Delivery) -> Delivery {
 	let tell = tell.clone();
 	Box::pin(async move {
 		let _ = tell.send(what);
@@ -78,6 +85,21 @@ fn recording(
 	(Arc::new(target), sent)
 }
 
+/// The state of a session whose log must take nothing: the sink has no expectations.
+fn state() -> SessionState {
+	SessionState::new(Arc::new(MockLogSink::new()))
+}
+
+/// The state of a session whose log takes every message, and the texts its sends tell as they
+/// start.
+fn logged() -> (SessionState, UnboundedReceiver<String>) {
+	let (tell, texts) = mpsc::unbounded_channel();
+	let mut sink = MockLogSink::new();
+	sink.expect_send()
+		.returning(move |message| told(&tell, text(&message), delivered()));
+	(SessionState::new(Arc::new(sink)), texts)
+}
+
 /// Fails the test instead of hanging it; longer than any send may take.
 async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
 	tokio::time::timeout(2 * DELIVERY_TIMEOUT, future)
@@ -85,8 +107,8 @@ async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
 		.unwrap_or_else(|_| panic!("timed out: {what}"))
 }
 
-/// The next send a recording target tells.
-async fn next(sent: &mut UnboundedReceiver<Sent>) -> Sent {
+/// The next send a recording target or log tells.
+async fn next<T>(sent: &mut UnboundedReceiver<T>) -> T {
 	within("a send", sent.recv())
 		.await
 		.expect("a target that can still be sent to")
@@ -151,7 +173,7 @@ async fn list_changes_reach_every_session_and_the_streams_that_accepted_them() {
 	let hub = InMemorySubscriptionHub::default();
 	listen(&hub, list_changes(1), &list_changed_filter());
 	listen(&hub, silent(), &uris_filter(&[PLACE_URI]));
-	hub.open_session(list_changes(1));
+	hub.open_session(list_changes(1), state());
 	hub.list_changed();
 }
 
@@ -165,21 +187,21 @@ async fn updates_reach_only_the_streams_and_sessions_that_follow_the_uri() {
 	);
 	listen(&hub, silent(), &uris_filter(&[JOB_URI]));
 	listen(&hub, silent(), &list_changed_filter());
-	let follower = hub.open_session(one_update(PLACE_URI));
+	let follower = hub.open_session(one_update(PLACE_URI), state());
 	hub.subscribe(follower, PLACE_URI);
-	let other = hub.open_session(silent());
+	let other = hub.open_session(silent(), state());
 	hub.subscribe(other, RESULT_URI);
-	hub.open_session(silent());
+	hub.open_session(silent(), state());
 	hub.updated(PLACE_URI);
 }
 
 #[tokio::test]
 async fn nothing_reaches_an_unsubscribed_uri_a_closed_session_or_a_removed_stream() {
 	let hub = InMemorySubscriptionHub::default();
-	let unsubscribed = hub.open_session(list_changes(1));
+	let unsubscribed = hub.open_session(list_changes(1), state());
 	hub.subscribe(unsubscribed, PLACE_URI);
 	hub.unsubscribe(unsubscribed, PLACE_URI);
-	let closed = hub.open_session(silent());
+	let closed = hub.open_session(silent(), state());
 	hub.subscribe(closed, PLACE_URI);
 	hub.close_session(closed);
 	let removed = listen(&hub, silent(), &uris_filter(&[PLACE_URI]));
@@ -227,7 +249,7 @@ async fn a_delivery_that_stalls_drops_the_stream_after_the_timeout() {
 		&uris_filter(&[PLACE_URI, JOB_URI]),
 	);
 	let other = listen(&hub, one_update(PLACE_URI), &uris_filter(&[PLACE_URI]));
-	let session = hub.open_session(one_update(PLACE_URI));
+	let session = hub.open_session(one_update(PLACE_URI), state());
 	hub.subscribe(session, PLACE_URI);
 	let started = Instant::now();
 	hub.updated(PLACE_URI);
@@ -248,7 +270,7 @@ async fn a_recipient_whose_send_stalls_delays_no_other() {
 	let (stalling, mut stalled_sent) = recording(stalled);
 	let stalled = listen(&hub, stalling, &everything_filter());
 	let (target, mut sent) = recording(delivered);
-	let session = hub.open_session(target);
+	let session = hub.open_session(target, state());
 	hub.subscribe(session, PLACE_URI);
 	let started = Instant::now();
 	hub.updated(PLACE_URI);
@@ -290,7 +312,7 @@ async fn a_change_during_its_send_is_sent_again() {
 	let release = CancellationToken::new();
 	let holding = release.clone();
 	let (target, mut sent) = recording(move || held(&holding));
-	let session = hub.open_session(target);
+	let session = hub.open_session(target, state());
 	hub.subscribe(session, PLACE_URI);
 	hub.updated(PLACE_URI);
 	assert_eq!(next(&mut sent).await, updated(PLACE_URI));
@@ -323,7 +345,7 @@ async fn a_session_that_missed_a_notification_gets_the_next_and_can_still_subscr
 		.times(1)
 		.in_sequence(&mut sequence)
 		.returning(move |uri| told(&tell, updated(uri), delivered()));
-	let session = hub.open_session(Arc::new(target));
+	let session = hub.open_session(Arc::new(target), state());
 	hub.list_changed();
 	assert_eq!(next(&mut sent).await, Sent::ListChanged);
 	hub.list_changed();
@@ -352,7 +374,7 @@ async fn a_session_whose_delivery_stalls_misses_that_notification_only() {
 		.times(1)
 		.in_sequence(&mut sequence)
 		.returning(move |uri| told(&tell, updated(uri), delivered()));
-	let session = hub.open_session(Arc::new(target));
+	let session = hub.open_session(Arc::new(target), state());
 	hub.subscribe(session, PLACE_URI);
 	let started = Instant::now();
 	hub.updated(PLACE_URI);
@@ -374,7 +396,7 @@ async fn a_removed_stream_and_a_closed_session_stop_sending_and_release_their_ta
 		Arc::downgrade(&session_target),
 	];
 	let stream = listen(&hub, stream_target, &everything_filter());
-	let session = hub.open_session(session_target);
+	let session = hub.open_session(session_target, state());
 	hub.subscribe(session, PLACE_URI);
 	let started = Instant::now();
 	hub.updated(PLACE_URI);
@@ -396,10 +418,84 @@ async fn a_removed_stream_and_a_closed_session_stop_sending_and_release_their_ta
 }
 
 #[tokio::test]
+async fn a_sessions_state_is_kept_until_the_session_closes() {
+	let hub = InMemorySubscriptionHub::default();
+	let session = hub.open_session(silent(), state());
+	assert!(hub.session_state(session).is_some());
+	hub.close_session(session);
+	assert!(hub.session_state(session).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_feed_is_told_to_every_session_and_to_no_stream() {
+	let hub = InMemorySubscriptionHub::default();
+	listen(&hub, silent(), &list_changed_filter());
+	let (first, mut first_log) = logged();
+	let (second, mut second_log) = logged();
+	hub.open_session(silent(), first);
+	hub.open_session(silent(), second);
+	for (connected, warning) in [(false, FEED_DISCONNECTED), (true, FEED_CONNECTED)] {
+		hub.feed_changed(connected);
+		for log in [&mut first_log, &mut second_log] {
+			assert_eq!(next(log).await, warning);
+		}
+	}
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_whose_log_fails_misses_that_message_only() {
+	let hub = InMemorySubscriptionHub::default();
+	let (tell, mut failing_log) = mpsc::unbounded_channel();
+	let mut sequence = Sequence::new();
+	let mut sink = MockLogSink::new();
+	let failed_tell = tell.clone();
+	sink.expect_send()
+		.times(1)
+		.in_sequence(&mut sequence)
+		.returning(move |message| told(&failed_tell, text(&message), failed()));
+	sink.expect_send()
+		.times(1)
+		.in_sequence(&mut sequence)
+		.returning(move |message| told(&tell, text(&message), delivered()));
+	let failing = hub.open_session(silent(), SessionState::new(Arc::new(sink)));
+	let (kept, mut kept_log) = logged();
+	let kept = hub.open_session(silent(), kept);
+	hub.feed_changed(false);
+	assert_eq!(next(&mut failing_log).await, FEED_DISCONNECTED);
+	assert_eq!(next(&mut kept_log).await, FEED_DISCONNECTED);
+	hub.feed_changed(true);
+	assert_eq!(next(&mut failing_log).await, FEED_CONNECTED);
+	assert_eq!(next(&mut kept_log).await, FEED_CONNECTED);
+	assert!(hub.session_state(failing).is_some());
+	assert!(hub.session_state(kept).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feed_warning_still_waiting_takes_the_latest_state() {
+	let hub = InMemorySubscriptionHub::default();
+	let release = CancellationToken::new();
+	let holding = release.clone();
+	let (target, mut sent) = recording(move || held(&holding));
+	let (state, mut log) = logged();
+	hub.open_session(target, state);
+	hub.list_changed();
+	// That list change holds the session's outbox while the feed disconnects and connects again.
+	assert_eq!(next(&mut sent).await, Sent::ListChanged);
+	hub.feed_changed(false);
+	hub.feed_changed(true);
+	release.cancel();
+	assert_eq!(next(&mut log).await, FEED_CONNECTED);
+	// Nothing else was pending: the next notification is the next send, and no warning came first.
+	hub.list_changed();
+	assert_eq!(next(&mut sent).await, Sent::ListChanged);
+	assert!(log.is_empty());
+}
+
+#[tokio::test]
 async fn the_followed_uris_are_listed_once_each() {
 	let hub = InMemorySubscriptionHub::default();
 	listen(&hub, silent(), &uris_filter(&[PLACE_URI, JOB_URI]));
-	let session = hub.open_session(silent());
+	let session = hub.open_session(silent(), state());
 	hub.subscribe(session, PLACE_URI);
 	hub.subscribe(session, RESULT_URI);
 	assert_eq!(hub.subscribed_uris(), [JOB_URI, RESULT_URI, PLACE_URI]);

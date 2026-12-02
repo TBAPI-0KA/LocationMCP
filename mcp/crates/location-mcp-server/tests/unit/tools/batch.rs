@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use location_client::{
 	conversions::{BatchConversionRequest, SourcePoints},
 	coordinates::{EcefPoint, EnuPoint, Frame, LlhPoint},
@@ -33,9 +35,9 @@ fn file(path: &'static str, points: SourcePoints) -> MockFileAccess {
 	let mut files = MockFileAccess::new();
 	files
 		.expect_read_points()
-		.withf(move |requested| requested == path)
+		.withf(move |requested, roots| requested == path && roots.is_empty())
 		.times(1)
-		.return_once(move |_| Ok(FilePoints { points, locations }));
+		.return_once(move |_, _| Ok(FilePoints { points, locations }));
 	files
 }
 
@@ -167,6 +169,7 @@ async fn the_points_of_a_file_become_the_job_request() {
 	let request = file_request(
 		&files,
 		&not_to_be_asked(),
+		&[],
 		arguments(json!({ "path": "samples/capitals.csv", "to": "ecef" })),
 	)
 	.await;
@@ -189,6 +192,7 @@ async fn a_from_that_matches_the_file_is_accepted() {
 	let request = file_request(
 		&files,
 		&not_to_be_asked(),
+		&[],
 		arguments(json!({ "path": "points.csv", "from": "llh", "to": "ecef" })),
 	)
 	.await;
@@ -202,6 +206,7 @@ async fn a_from_the_file_contradicts_names_the_declared_frame() {
 		file_request(
 			&files,
 			&not_to_be_asked(),
+			&[],
 			arguments(json!({ "path": "points.csv", "from": "ecef", "to": "llh" })),
 		)
 		.await,
@@ -218,7 +223,8 @@ async fn an_enu_frame_named_without_origin_is_asked_for_before_the_file_is_read(
 		json!({ "path": "points.csv", "from": "enu", "to": "llh" }),
 	] {
 		for questioner in [without_elicitation(), answering(declined())] {
-			let failure = failure(file_request(&files, &questioner, arguments(call.clone())).await);
+			let failure =
+				failure(file_request(&files, &questioner, &[], arguments(call.clone())).await);
 			assert!(failure.text().starts_with("origin:"), "{}", failure.text());
 		}
 	}
@@ -230,6 +236,7 @@ async fn an_enu_frame_named_without_origin_takes_the_answer_then_reads_the_file(
 	let request = file_request(
 		&files,
 		&answering(accepted(origin())),
+		&[],
 		arguments(json!({ "path": "offsets.csv", "from": "enu", "to": "llh" })),
 	)
 	.await
@@ -246,6 +253,7 @@ async fn an_enu_file_without_origin_is_asked_for_once_parsed() {
 		file_request(
 			&files,
 			&without_elicitation(),
+			&[],
 			arguments(json!({ "path": "offsets.csv", "to": "llh" })),
 		)
 		.await,
@@ -256,6 +264,7 @@ async fn an_enu_file_without_origin_is_asked_for_once_parsed() {
 	let request = file_request(
 		&files,
 		&answering(accepted(origin())),
+		&[],
 		arguments(json!({ "path": "offsets.csv", "to": "llh" })),
 	)
 	.await
@@ -270,6 +279,7 @@ async fn a_file_in_enu_with_origin_takes_it() {
 	let request = file_request(
 		&files,
 		&not_to_be_asked(),
+		&[],
 		arguments(json!({ "path": "offsets.csv", "to": "llh", "origin": origin() })),
 	)
 	.await
@@ -280,15 +290,39 @@ async fn a_file_in_enu_with_origin_takes_it() {
 }
 
 #[tokio::test]
+async fn the_clients_roots_are_allowed_for_the_read() {
+	let mut files = MockFileAccess::new();
+	files
+		.expect_read_points()
+		.withf(|path, roots| path == "points.csv" && roots == [PathBuf::from("client-root")])
+		.times(1)
+		.return_once(|_, _| {
+			Ok(FilePoints {
+				points: llh_points(),
+				locations: lines(2),
+			})
+		});
+	let request = file_request(
+		&files,
+		&not_to_be_asked(),
+		&[PathBuf::from("client-root")],
+		arguments(json!({ "path": "points.csv", "to": "ecef" })),
+	)
+	.await;
+	assert!(request.is_ok(), "{request:?}");
+}
+
+#[tokio::test]
 async fn a_file_that_cannot_be_read_names_path_and_the_problem() {
 	let mut files = MockFileAccess::new();
 	files
 		.expect_read_points()
-		.return_once(|_| Err(FileError::TooManyPoints { max_points: 10 }));
+		.return_once(|_, _| Err(FileError::TooManyPoints { max_points: 10 }));
 	let failure = failure(
 		file_request(
 			&files,
 			&not_to_be_asked(),
+			&[],
 			arguments(json!({ "path": "big.csv", "to": "ecef" })),
 		)
 		.await,

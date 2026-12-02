@@ -10,7 +10,7 @@ use location_client::{
 	places::Place,
 };
 use location_mcp_server::subscriptions::{MockSubscriptionHub, relay::EventRelay};
-use mockall::Sequence;
+use mockall::{Sequence, predicate::eq};
 use tokio::sync::broadcast;
 
 use super::{JOB_URI, PLACE_URI, RESULT_URI};
@@ -141,10 +141,18 @@ fn a_reset_changes_the_list_then_updates_every_followed_uri() {
 }
 
 #[test]
-fn the_connection_state_notifies_nobody() {
-	for signal in [FeedSignal::Connected, FeedSignal::Disconnected] {
-		// The mock has no expectations: any call would fail the test.
-		relay(MockSubscriptionHub::new(), &signal);
+fn the_connection_state_goes_to_the_legacy_sessions_logs_only() {
+	for (signal, connected) in [
+		(FeedSignal::Connected, true),
+		(FeedSignal::Disconnected, false),
+	] {
+		// Only this expectation: a notification would fail the test.
+		let mut hub = MockSubscriptionHub::new();
+		hub.expect_feed_changed()
+			.with(eq(connected))
+			.times(1)
+			.return_const(());
+		relay(hub, &signal);
 	}
 }
 

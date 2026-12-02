@@ -34,7 +34,8 @@ impl EventRelay {
 	}
 
 	/// The notifications one signal stands for. A reset means whatever a client holds may be
-	/// stale, so the list changes and every URI anyone follows is updated.
+	/// stale, so the list changes and every URI anyone follows is updated. The connection state
+	/// goes to the logs of the legacy sessions.
 	pub fn relay(&self, signal: &FeedSignal) {
 		let event = match signal {
 			FeedSignal::Event(event) => event,
@@ -45,7 +46,8 @@ impl EventRelay {
 				}
 				return;
 			}
-			FeedSignal::Connected | FeedSignal::Disconnected => return,
+			FeedSignal::Connected => return self.hub.feed_changed(true),
+			FeedSignal::Disconnected => return self.hub.feed_changed(false),
 		};
 		match &event.payload {
 			EventPayload::PlaceCreated(_) => self.hub.list_changed(),
