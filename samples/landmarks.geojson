@@ -1,0 +1,156 @@
+{
+	"type": "FeatureCollection",
+	"features": [
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Eiffel Tower"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					2.2945,
+					48.8584
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Big Ben"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					-0.1246,
+					51.5007
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Colosseum"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					12.4924,
+					41.8902
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Statue of Liberty"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					-74.0445,
+					40.6892
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Sydney Opera House"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					151.2153,
+					-33.8568
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Taj Mahal"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					78.0421,
+					27.1751
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Machu Picchu"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					-72.545,
+					-13.1631,
+					2430
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Christ the Redeemer"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					-43.2105,
+					-22.9519,
+					710
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Great Pyramid of Giza"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					31.1342,
+					29.9792
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Golden Gate Bridge"
+			},
+			"geometry": {
+				"type": "Point",
+				"coordinates": [
+					-122.4783,
+					37.8199
+				]
+			}
+		},
+		{
+			"type": "Feature",
+			"properties": {
+				"name": "Pillars of Hercules"
+			},
+			"geometry": {
+				"type": "MultiPoint",
+				"coordinates": [
+					[
+						-5.3407,
+						36.1086
+					],
+					[
+						-5.3922,
+						35.8917
+					]
+				]
+			}
+		}
+	]
+}

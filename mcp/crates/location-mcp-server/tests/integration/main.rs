@@ -1,1 +1,9 @@
+mod elicitation;
+mod files;
+mod legacy;
+mod prompts;
+mod resources;
 mod server;
+mod subscriptions;
+mod support;
+mod tools;

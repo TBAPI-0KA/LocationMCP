@@ -44,12 +44,18 @@ export const USAGE: string = "Usage: location-service --config <path-to-toml>";
 
 const port: z.ZodType<number> = z.number().int().min(0).max(65535);
 const durationMs: z.ZodType<number> = z.number().int().positive();
-/** Bun takes whole seconds from 1 to 255. */
+/**
+ * Bun takes whole seconds, at least 1. The event stream's heartbeat comes every half of it and has
+ * to come within the 45-second stall timeout of the MCP server's event feed.
+ */
 const idleTimeoutMs: z.ZodType<number> = z
 	.number()
 	.int()
 	.min(1000)
-	.max(255000)
+	.lt(90000, {
+		error:
+			"must be below 90000: the event stream's heartbeat, every half of it, has to come within the MCP server's 45-second stall timeout",
+	})
 	.refine((value: number): boolean => value % 1000 === 0, {
 		error: "must be a whole number of seconds, in milliseconds",
 	});

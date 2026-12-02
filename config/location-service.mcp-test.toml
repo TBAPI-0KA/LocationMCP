@@ -1,0 +1,28 @@
+# MCP integration tests: the instance scripts/test.sh starts on 127.0.0.1:43263, against the
+# location_test database of the Compose instance. Points are slowed down, so that a batch of 100
+# takes about 200 ms: progress events appear, and a cancellation can land mid-job.
+[http]
+host = "127.0.0.1"
+port = 43263
+shutdown_grace_ms = 5000
+max_body_bytes = 1048576
+idle_timeout_ms = 30000
+
+[database]
+host = "127.0.0.1"
+port = 43262
+name = "location_test"
+user = "location"
+password = "location"
+connect_timeout_ms = 3000
+readiness_timeout_ms = 2000
+
+# Startup failures are fatal and still logged; scripts/test.sh shows the output when the instance does not get ready.
+[log]
+level = "warn"
+
+[jobs]
+max_points = 100
+concurrency = 2
+point_delay_ms = 2
+progress_interval_ms = 20

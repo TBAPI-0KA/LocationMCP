@@ -12,3 +12,18 @@ receive_timeout_ms = 30000
 [log]
 filter = "info,rmcp=warn"
 format = "text"
+
+[service]
+# The location service that scripts/up.sh publishes on loopback.
+url = "http://127.0.0.1:43260"
+request_timeout_ms = 10000
+
+[files]
+# The directories convert_file reads from; a relative one resolves against this file's directory,
+# so config/ and deploy/ both reach the repository's samples.
+roots = ["../samples"]
+max_bytes = 4194304
+max_points = 10000
+
+[tasks]
+poll_interval_ms = 1000

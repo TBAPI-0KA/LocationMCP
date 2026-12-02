@@ -132,3 +132,70 @@ Both application containers SHALL exit with status 0 when Docker stops them.
 
 - **WHEN** `scripts/build.sh` completes
 - **THEN** `deploy/` holds the binary, its configuration and `VERSION`, and no `.pdb`, `.map`, `.rs` or `.ts` file
+
+### Requirement: MCP integration service instance
+
+The MCP integration group of `scripts/test.sh` SHALL run against a location service instance on 127.0.0.1:43263 that uses the `location_test` database, SHALL start that instance and the test database when they are not running, SHALL wait until the instance reports ready or fail within a deadline, and SHALL stop the instance when the group ends, whatever its outcome.
+
+#### Scenario: Group run
+
+- **WHEN** a developer runs `scripts/test.sh --integration`
+- **THEN** the Cargo integration tests find a ready service at 127.0.0.1:43263
+- **AND** no service process remains afterwards
+
+#### Scenario: Failing tests
+
+- **WHEN** a Cargo integration test fails
+- **THEN** the service instance is stopped, and the group fails
+
+#### Scenario: Service does not start
+
+- **WHEN** the instance does not report ready within the deadline
+- **THEN** the group fails with the service's output, without running the Cargo tests
+
+### Requirement: Claude Code project configuration
+
+The repository SHALL carry a `.mcp.json` that declares the server `location` over Streamable HTTP at `http://127.0.0.1:43261/mcp`, and the server `location-stdio` that launches the packaged binary in `deploy/` over stdio with `deploy/location-mcp.local.toml`, so that Claude Code started from the repository root offers both servers for approval.
+
+#### Scenario: HTTP server
+
+- **WHEN** the stack is up and Claude Code starts in the repository root
+- **THEN** `/mcp` lists `location`, and after approval its nine tools are available
+
+#### Scenario: stdio server
+
+- **WHEN** `scripts/build.sh` has built `deploy/` and the stack's service is up
+- **THEN** `/mcp` lists `location-stdio`, and after approval its tools answer
+
+#### Scenario: Legacy era
+
+- **WHEN** Claude Code starts with `MCP_PROTOCOL_NEGOTIATION=legacy`
+- **THEN** both servers connect with protocol revision 2025-11-25 and the tools return the same results
+
+### Requirement: Samples in the container
+
+The Compose stack SHALL mount the repository's `samples/` directory read-only into the MCP container at `/workspace/samples` and SHALL start the container with `/workspace` as its working directory, so that a relative path such as `samples/capitals.csv` names the same file for the container and for the native binary started from the repository root. The container SHALL NOT see host directories other than the mounted samples.
+
+#### Scenario: Same relative path
+
+- **WHEN** `convert_file` is called with `samples/capitals.csv` against the Compose stack, and against the native binary started from the repository root
+- **THEN** both read the same file and return the same points
+
+#### Scenario: Read-only mount
+
+- **WHEN** a process in the MCP container tries to write below `/workspace/samples`
+- **THEN** the write fails
+
+#### Scenario: Host path outside the samples
+
+- **WHEN** `convert_file` against the Compose stack names a file that exists on the host outside `samples/`
+- **THEN** the result is an error
+
+### Requirement: Claude Code HTTP timeout
+
+The `location` server in `.mcp.json` SHALL set `timeout` to 600000 milliseconds, so that Claude Code does not end a long synchronous batch conversion at its default limit of 60 seconds.
+
+#### Scenario: Timeout configured
+
+- **WHEN** `.mcp.json` is read
+- **THEN** its `location` server, the Streamable HTTP one, has `"timeout": 600000`

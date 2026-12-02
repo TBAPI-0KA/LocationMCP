@@ -1,0 +1,16 @@
+---
+source: crates/location-mcp-server/tests/integration/server.rs
+expression: "declared[0]"
+---
+{
+  "completions": {},
+  "extensions": {
+    "io.modelcontextprotocol/tasks": {}
+  },
+  "prompts": {},
+  "resources": {
+    "listChanged": true,
+    "subscribe": true
+  },
+  "tools": {}
+}

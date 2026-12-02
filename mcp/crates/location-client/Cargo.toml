@@ -1,0 +1,34 @@
+[package]
+name = "location-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# mockall mocks of the crate's traits, for the tests of the crates that depend on them.
+mocks = ["dep:mockall"]
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+eventsource-stream.workspace = true
+futures.workspace = true
+mockall = { workspace = true, optional = true }
+reqwest = { workspace = true, features = ["json", "query", "stream"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+# The crate's own test targets use its mocks.
+location-client = { workspace = true, features = ["mocks"] }
+mockall.workspace = true
+tokio = { workspace = true, features = ["sync", "test-util"] }
+
+[lints]
+workspace = true

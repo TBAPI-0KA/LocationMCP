@@ -1,0 +1,1880 @@
+---
+source: crates/location-mcp-server/tests/integration/tools/mod.rs
+expression: modern
+---
+[
+  {
+    "name": "convert_coordinates",
+    "title": "Convert coordinates",
+    "description": "Converts one point between coordinate frames on the WGS 84 datum. Frames: `llh` (geodetic latitude and longitude in degrees, height in meters above the ellipsoid, 0 when omitted), `ecef` (Earth-centered, Earth-fixed x, y and z in meters) and `enu` (east, north and up in meters in the local tangent plane of an origin). `point` has the members of the frame `from`. `origin`, an LLH point, is required when `from` or `to` is `enu`. Returns the point in the members of the frame `to`.",
+    "inputSchema": {
+      "$defs": {
+        "Ecef": {
+          "additionalProperties": false,
+          "description": "Earth-centered, Earth-fixed coordinates (EPSG:4978).",
+          "properties": {
+            "x": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "y": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "z": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "Enu": {
+          "additionalProperties": false,
+          "description": "East, North and Up in the local tangent plane of the origin.",
+          "properties": {
+            "east": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "north": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "up": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame of `point`."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the local tangent plane, an LLH point; required when `from` or `to` is `enu`."
+        },
+        "point": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "$ref": "#/$defs/Ecef"
+            },
+            {
+              "$ref": "#/$defs/Enu"
+            }
+          ],
+          "description": "The point, in the members of `from`: `latitude`, `longitude` and optionally `height` for `llh`; `x`, `y` and `z` for `ecef`; `east`, `north` and `up` for `enu`."
+        },
+        "to": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame to convert `point` into."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "point"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ConvertedPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlhPoint"
+            },
+            {
+              "$ref": "#/$defs/EcefPoint"
+            },
+            {
+              "$ref": "#/$defs/EnuPoint"
+            }
+          ],
+          "description": "A converted point in the members of its frame; the reply names no frame, the members tell."
+        },
+        "EcefPoint": {
+          "description": "Earth-centered, Earth-fixed X, Y and Z in meters (EPSG:4978).",
+          "properties": {
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "EnuPoint": {
+          "description": "East, North and Up in meters, in the tangent plane of an LLH origin.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "up": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "point": {
+          "$ref": "#/$defs/ConvertedPoint"
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "convert_file",
+    "title": "Convert file",
+    "description": "Converts the points of a coordinate file between frames on the WGS 84 datum, as one batch job of the location service. `path` names a `.csv`, `.geojson` or `.json` file in one of the server's allowed directories, relative to the server's working directory or absolute. A CSV file has a header row whose columns give the frame: `latitude`, `longitude` and optionally `height` for `llh`; `x`, `y` and `z` for `ecef`; `east`, `north` and `up` for `enu`; other columns are ignored. A GeoJSON file holds `Point` and `MultiPoint` geometries, each position longitude, latitude and an optional height, in `llh`. `from`, when given, must match the file's frame. `origin`, an LLH point, is required when the file's frame or `to` is `enu`. Returns the job and, for at most 100 points, the converted points in input order, with links to the job and to its result; a client that supports tasks gets a task to poll instead.",
+    "inputSchema": {
+      "$defs": {
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Frame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The frame of the file's points, which the file declares; when given, it must match."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the local tangent plane, an LLH point; required when the file's frame or `to` is `enu`."
+        },
+        "path": {
+          "description": "A `.csv`, `.geojson` or `.json` file in an allowed directory, relative to the server's working directory or absolute.",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame to convert the points into."
+        }
+      },
+      "required": [
+        "path",
+        "to"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ConvertedPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlhPoint"
+            },
+            {
+              "$ref": "#/$defs/EcefPoint"
+            },
+            {
+              "$ref": "#/$defs/EnuPoint"
+            }
+          ],
+          "description": "A converted point in the members of its frame; the reply names no frame, the members tell."
+        },
+        "EcefPoint": {
+          "description": "Earth-centered, Earth-fixed X, Y and Z in meters (EPSG:4978).",
+          "properties": {
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "EnuPoint": {
+          "description": "East, North and Up in meters, in the tangent plane of an LLH origin.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "up": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Job": {
+          "description": "A batch conversion job: its status and progress, without its points.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, like every timestamp of a job.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Why a failed job failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "finishedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "$ref": "#/$defs/Frame"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LlhPoint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processed": {
+              "description": "Points converted so far.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/JobStatus"
+            },
+            "to": {
+              "$ref": "#/$defs/Frame"
+            },
+            "total": {
+              "description": "Points in the batch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "from",
+            "to",
+            "total",
+            "processed",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "JobStatus": {
+          "description": "Where a job stands; `completed`, `failed` and `cancelled` are final.",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/Job",
+          "description": "The job: its id, status, frames and progress."
+        },
+        "points": {
+          "description": "The converted points in input order, in the members of the frame `to`; absent when the job has more than 100 points.",
+          "items": {
+            "$ref": "#/$defs/ConvertedPoint"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "convert_points",
+    "title": "Convert points",
+    "description": "Converts many points between coordinate frames on the WGS 84 datum, as one batch job of the location service. `points` holds at least one point, each in the members of the frame `from`: `latitude`, `longitude` and optionally `height` for `llh` (degrees, and meters above the ellipsoid), `x`, `y` and `z` for `ecef`, `east`, `north` and `up` for `enu` (meters). `origin`, an LLH point, is required when `from` or `to` is `enu`. Returns the job and, for at most 100 points, the converted points in input order, with links to the job and to its result; a client that supports tasks gets a task to poll instead.",
+    "inputSchema": {
+      "$defs": {
+        "Ecef": {
+          "additionalProperties": false,
+          "description": "Earth-centered, Earth-fixed coordinates (EPSG:4978).",
+          "properties": {
+            "x": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "y": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "z": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "Enu": {
+          "additionalProperties": false,
+          "description": "East, North and Up in the local tangent plane of the origin.",
+          "properties": {
+            "east": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "north": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "up": {
+              "description": "Meters, within ±1e9.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame of `points`."
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Llh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The origin of the local tangent plane, an LLH point; required when `from` or `to` is `enu`."
+        },
+        "points": {
+          "description": "At least one point, each in the members of `from`: `latitude`, `longitude` and optionally `height` for `llh`; `x`, `y` and `z` for `ecef`; `east`, `north` and `up` for `enu`.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Llh"
+              },
+              {
+                "$ref": "#/$defs/Ecef"
+              },
+              {
+                "$ref": "#/$defs/Enu"
+              }
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "to": {
+          "$ref": "#/$defs/Frame",
+          "description": "The frame to convert the points into."
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "points"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "ConvertedPoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlhPoint"
+            },
+            {
+              "$ref": "#/$defs/EcefPoint"
+            },
+            {
+              "$ref": "#/$defs/EnuPoint"
+            }
+          ],
+          "description": "A converted point in the members of its frame; the reply names no frame, the members tell."
+        },
+        "EcefPoint": {
+          "description": "Earth-centered, Earth-fixed X, Y and Z in meters (EPSG:4978).",
+          "properties": {
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "object"
+        },
+        "EnuPoint": {
+          "description": "East, North and Up in meters, in the tangent plane of an LLH origin.",
+          "properties": {
+            "east": {
+              "format": "double",
+              "type": "number"
+            },
+            "north": {
+              "format": "double",
+              "type": "number"
+            },
+            "up": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "east",
+            "north",
+            "up"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "A coordinate frame: geodetic, Earth-centered Earth-fixed, or local East-North-Up.",
+          "enum": [
+            "llh",
+            "ecef",
+            "enu"
+          ],
+          "type": "string"
+        },
+        "Job": {
+          "description": "A batch conversion job: its status and progress, without its points.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, like every timestamp of a job.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Why a failed job failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "finishedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "$ref": "#/$defs/Frame"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LlhPoint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "processed": {
+              "description": "Points converted so far.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "startedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/JobStatus"
+            },
+            "to": {
+              "$ref": "#/$defs/Frame"
+            },
+            "total": {
+              "description": "Points in the batch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "from",
+            "to",
+            "total",
+            "processed",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "JobStatus": {
+          "description": "Where a job stands; `completed`, `failed` and `cancelled` are final.",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/Job",
+          "description": "The job: its id, status, frames and progress."
+        },
+        "points": {
+          "description": "The converted points in input order, in the members of the frame `to`; absent when the job has more than 100 points.",
+          "items": {
+            "$ref": "#/$defs/ConvertedPoint"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_place",
+    "title": "Create place",
+    "description": "Saves a place: `name` (1 to 100 characters, unique regardless of case), `latitude` and `longitude` in degrees on the WGS 84 datum, and optionally `height` in meters above the ellipsoid (default 0), `description` (up to 1,000 characters) and `tags` (up to 20, each 1 to 50 characters). Returns the place with its id.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "Up to 1,000 characters.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "height": {
+          "default": 0.0,
+          "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+          "format": "double",
+          "maximum": 1000000000.0,
+          "minimum": -1000000000.0,
+          "type": "number"
+        },
+        "latitude": {
+          "description": "Geodetic latitude in degrees, in [-90, 90].",
+          "format": "double",
+          "maximum": 90,
+          "minimum": -90,
+          "type": "number"
+        },
+        "longitude": {
+          "description": "Longitude in degrees, in [-180, 180].",
+          "format": "double",
+          "maximum": 180,
+          "minimum": -180,
+          "type": "number"
+        },
+        "name": {
+          "description": "1 to 100 characters once surrounding whitespace is trimmed; unique regardless of case.",
+          "type": "string"
+        },
+        "tags": {
+          "default": [],
+          "description": "Up to 20 tags, each 1 to 50 characters.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "latitude",
+        "longitude"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "createdAt": {
+          "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "description": "A UUID, version 7.",
+          "type": "string"
+        },
+        "latitude": {
+          "format": "double",
+          "type": "number"
+        },
+        "longitude": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Unique regardless of case.",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "latitude",
+        "longitude",
+        "height",
+        "tags",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_place",
+    "title": "Delete place",
+    "description": "Deletes the place with `id`, as the place tools return it, once the user confirms where the client can ask. Returns `deleted`, false when the user did not confirm, and `place`: the place as it was before the deletion, or as it is when it was not deleted.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The id of the place to delete.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Place": {
+          "description": "A saved place, as the service holds it.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "Unique regardless of case.",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "latitude",
+            "longitude",
+            "height",
+            "tags",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "deleted": {
+          "description": "True when the place was deleted; false when the user did not confirm.",
+          "type": "boolean"
+        },
+        "place": {
+          "$ref": "#/$defs/Place",
+          "description": "The place as it was before the deletion, or as it is when it was not deleted."
+        }
+      },
+      "required": [
+        "deleted",
+        "place"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_destination",
+    "title": "Find destination",
+    "description": "Finds the point reached from `origin`, an LLH point on the WGS 84 datum (latitude and longitude in degrees, height in meters), by traveling `distance` meters along the geodesic that starts at `azimuth`, in degrees clockwise from true north, in [0, 360). Returns the point and the final azimuth of the geodesic there, in degrees clockwise from true north.",
+    "inputSchema": {
+      "$defs": {
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "azimuth": {
+          "description": "Degrees clockwise from true north, in [0, 360).",
+          "exclusiveMaximum": 360,
+          "format": "double",
+          "minimum": 0,
+          "type": "number"
+        },
+        "distance": {
+          "description": "Meters along the geodesic, in [0, 1e9].",
+          "format": "double",
+          "maximum": 1000000000.0,
+          "minimum": 0,
+          "type": "number"
+        },
+        "origin": {
+          "$ref": "#/$defs/Llh",
+          "description": "The start point."
+        }
+      },
+      "required": [
+        "origin",
+        "azimuth",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "LlhPoint": {
+          "description": "Geodetic latitude and longitude in degrees, and the height above the ellipsoid in meters.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "The service reads an absent height as 0, and so does the client.",
+              "format": "double",
+              "type": "number"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude",
+            "height"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "finalAzimuth": {
+          "format": "double",
+          "type": "number"
+        },
+        "point": {
+          "$ref": "#/$defs/LlhPoint"
+        }
+      },
+      "required": [
+        "point",
+        "finalAzimuth"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "find_nearby_places",
+    "title": "Find nearby places",
+    "description": "Finds the saved places within `radius` meters (more than 0, at most 21,000,000) of the point at `latitude` and `longitude`, in degrees on the WGS 84 datum, nearest first and at most `limit` (1 to 100, default 50). Each item is a place with its geodesic `distance` in meters.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "latitude": {
+          "description": "Geodetic latitude of the point in degrees, in [-90, 90].",
+          "format": "double",
+          "maximum": 90,
+          "minimum": -90,
+          "type": "number"
+        },
+        "limit": {
+          "default": 50,
+          "description": "The most places to return, 1 to 100.",
+          "format": "uint32",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "longitude": {
+          "description": "Longitude of the point in degrees, in [-180, 180].",
+          "format": "double",
+          "maximum": 180,
+          "minimum": -180,
+          "type": "number"
+        },
+        "radius": {
+          "description": "Meters, more than 0 and at most 21,000,000.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "maximum": 21000000.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude",
+        "radius"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "NearbyPlace": {
+          "description": "A place found near a point, with its geodesic distance in meters.",
+          "properties": {
+            "distance": {
+              "format": "double",
+              "type": "number"
+            },
+            "place": {
+              "$ref": "#/$defs/Place"
+            }
+          },
+          "required": [
+            "place",
+            "distance"
+          ],
+          "type": "object"
+        },
+        "Place": {
+          "description": "A saved place, as the service holds it.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "Unique regardless of case.",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "latitude",
+            "longitude",
+            "height",
+            "tags",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NearbyPlace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_places",
+    "title": "List places",
+    "description": "Lists the saved places in creation order, at most `limit` (1 to 100, default 50) per page. While more places follow, the result carries `nextCursor`: pass it as `cursor` to get the next page. Each place has its id, name, optional description, latitude and longitude in degrees and height in meters on the WGS 84 datum, tags, and creation and update times.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "The `nextCursor` of the previous page, to continue after it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "description": "The most places on the page, 1 to 100.",
+          "format": "uint32",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Place": {
+          "description": "A saved place, as the service holds it.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "Unique regardless of case.",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "latitude",
+            "longitude",
+            "height",
+            "tags",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "description": "Present while more places follow; passed back as the cursor of the next page, never decoded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "measure_area",
+    "title": "Measure area",
+    "description": "Measures the polygon on the WGS 84 ellipsoid whose edges are the geodesics between consecutive `vertices`, closed from the last vertex back to the first. `vertices` are at least three LLH points, latitude and longitude in degrees; heights are ignored. Returns the area in square meters and the perimeter in meters.",
+    "inputSchema": {
+      "$defs": {
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "vertices": {
+          "description": "At least three points; the polygon closes from the last back to the first.",
+          "items": {
+            "$ref": "#/$defs/Llh"
+          },
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "vertices"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "area": {
+          "format": "double",
+          "type": "number"
+        },
+        "perimeter": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "area",
+        "perimeter"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "measure_distance",
+    "title": "Measure distance",
+    "description": "Measures the distance in meters between two LLH points on the WGS 84 datum: latitude and longitude in degrees, height in meters above the ellipsoid, 0 when omitted. `method` is `geodesic` (the default: the shortest path on the ellipsoid), `haversine` (a great circle on the mean sphere) or `chord` (the straight line between the points). Returns the distance and, where the method defines them, the initial and final azimuths in degrees clockwise from true north, in [0, 360).",
+    "inputSchema": {
+      "$defs": {
+        "DistanceMethod": {
+          "description": "How a distance is measured: on the ellipsoid, on the mean sphere, or as the straight chord.",
+          "enum": [
+            "geodesic",
+            "haversine",
+            "chord"
+          ],
+          "type": "string"
+        },
+        "Llh": {
+          "additionalProperties": false,
+          "description": "An LLH point on the WGS 84 datum.",
+          "properties": {
+            "height": {
+              "default": 0.0,
+              "description": "Meters above the ellipsoid, within ±1e9; 0 when omitted.",
+              "format": "double",
+              "maximum": 1000000000.0,
+              "minimum": -1000000000.0,
+              "type": "number"
+            },
+            "latitude": {
+              "description": "Geodetic latitude in degrees, in [-90, 90].",
+              "format": "double",
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            "longitude": {
+              "description": "Longitude in degrees, in [-180, 180].",
+              "format": "double",
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          "required": [
+            "latitude",
+            "longitude"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Llh",
+          "description": "The first point."
+        },
+        "method": {
+          "$ref": "#/$defs/DistanceMethod",
+          "default": "geodesic",
+          "description": "`geodesic` on the ellipsoid, the default; `haversine` on the mean sphere; `chord`, the straight line."
+        },
+        "to": {
+          "$ref": "#/$defs/Llh",
+          "description": "The second point."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "DistanceMethod": {
+          "description": "How a distance is measured: on the ellipsoid, on the mean sphere, or as the straight chord.",
+          "enum": [
+            "geodesic",
+            "haversine",
+            "chord"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "distance": {
+          "format": "double",
+          "type": "number"
+        },
+        "finalAzimuth": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "initialAzimuth": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "method": {
+          "$ref": "#/$defs/DistanceMethod"
+        }
+      },
+      "required": [
+        "distance",
+        "method"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "update_place",
+    "title": "Update place",
+    "description": "Changes the place with `id`; members left out keep their values. `name` must stay unique regardless of case; `latitude` and `longitude` are in degrees on the WGS 84 datum and `height` in meters above the ellipsoid; `description` null removes the description; `tags` replaces all tags. Returns the updated place.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "Up to 1,000 characters; null removes the description.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "height": {
+          "description": "Meters above the ellipsoid, within ±1e9.",
+          "format": "double",
+          "maximum": 1000000000.0,
+          "minimum": -1000000000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The id of the place to change.",
+          "type": "string"
+        },
+        "latitude": {
+          "description": "Geodetic latitude in degrees, in [-90, 90].",
+          "format": "double",
+          "maximum": 90,
+          "minimum": -90,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "longitude": {
+          "description": "Longitude in degrees, in [-180, 180].",
+          "format": "double",
+          "maximum": 180,
+          "minimum": -180,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "1 to 100 characters once surrounding whitespace is trimmed; unique regardless of case.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "description": "Up to 20 tags, each 1 to 50 characters; they replace the place's tags.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "createdAt": {
+          "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "description": "A UUID, version 7.",
+          "type": "string"
+        },
+        "latitude": {
+          "format": "double",
+          "type": "number"
+        },
+        "longitude": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Unique regardless of case.",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "latitude",
+        "longitude",
+        "height",
+        "tags",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

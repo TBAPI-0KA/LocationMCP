@@ -1,0 +1,27 @@
+---
+source: crates/location-mcp-server/tests/integration/resources.rs
+expression: "listings[0]"
+---
+[
+  {
+    "uriTemplate": "location://places/{id}",
+    "name": "place",
+    "title": "Place",
+    "description": "A saved place: id, name, optional description, latitude and longitude in degrees and height in meters on the WGS 84 datum, tags, and creation and update times.",
+    "mimeType": "application/json"
+  },
+  {
+    "uriTemplate": "location://jobs/{id}",
+    "name": "job",
+    "title": "Batch conversion job",
+    "description": "A batch conversion job: its status (queued, running, completed, failed or cancelled), the frames it converts between, and its progress as `processed` of `total` points.",
+    "mimeType": "application/json"
+  },
+  {
+    "uriTemplate": "location://jobs/{id}/result",
+    "name": "job_result",
+    "title": "Batch conversion result",
+    "description": "The converted points of a completed batch conversion job, in input order.",
+    "mimeType": "application/json"
+  }
+]

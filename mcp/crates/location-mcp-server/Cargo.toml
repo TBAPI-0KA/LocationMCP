@@ -4,13 +4,44 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# mockall mocks of the crate's traits, for the tests of the crates that depend on them.
+mocks = ["dep:mockall"]
+
 [dependencies]
+async-trait.workspace = true
+csv.workspace = true
+dunce.workspace = true
+futures.workspace = true
+geojson.workspace = true
+location-client.workspace = true
+mockall = { workspace = true, optional = true }
 rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+insta.workspace = true
+location-client = { workspace = true, features = ["mocks"] }
+# The crate's own test targets use its mocks.
+location-mcp-server = { workspace = true, features = ["mocks"] }
+mockall.workspace = true
 rmcp = { workspace = true, features = ["client"] }
-tokio.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync", "test-util"] }
+
+# Directory junctions, which Windows creates without a privilege, for the link escape test.
+[target.'cfg(windows)'.dev-dependencies]
+junction.workspace = true
 
 [lints]
 workspace = true

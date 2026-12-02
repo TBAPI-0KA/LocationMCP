@@ -43,6 +43,11 @@ services:
       dockerfile: mcp/Dockerfile
     ports:
       - "127.0.0.1:43261:43261"
+    # The samples are the only host files the server sees; relative paths such as
+    # samples/capitals.csv resolve as they do for the native binary run from the repository root.
+    working_dir: /workspace
+    volumes:
+      - ./samples:/workspace/samples:ro
     depends_on:
       location-service:
         condition: service_healthy

@@ -15,7 +15,7 @@ The MCP server is the point of the prototype and exercises as much of the protoc
 - **PostgreSQL** — storage for places and batch jobs, at `127.0.0.1:43262` from the host.
 - **Demo host** — a terminal MCP host on the rmcp client. It drives the server in either protocol era, answers elicitations, follows tasks and subscriptions, and runs the end-to-end tests.
 
-The MCP server calls the service over REST and follows one server-sent event stream from it for job progress and place changes. Ports 43260–43269 belong to the project; 43263–43269 are reserved. Everything is published on 127.0.0.1 only.
+The MCP server calls the service over REST and follows one server-sent event stream from it for job progress and place changes. Ports 43260–43269 belong to the project: 43263 is the location service instance of the MCP integration tests, and 43264–43269 are reserved. Everything is published on 127.0.0.1 only.
 
 ## MCP protocol target
 

@@ -1,0 +1,63 @@
+---
+source: crates/location-mcp-server/tests/integration/prompts.rs
+expression: "listings[0]"
+---
+[
+  {
+    "name": "compare-places",
+    "title": "Compare two places",
+    "description": "Measure the distance between two saved places in every way and explain the differences.",
+    "arguments": [
+      {
+        "name": "from",
+        "title": "From",
+        "description": "The id of the first place.",
+        "required": true
+      },
+      {
+        "name": "to",
+        "title": "To",
+        "description": "The id of the second place.",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "convert-file",
+    "title": "Convert a file",
+    "description": "Convert a coordinate file into another frame and summarize the result.",
+    "arguments": [
+      {
+        "name": "path",
+        "title": "Path",
+        "description": "A CSV or GeoJSON file in an allowed directory, for example samples/capitals.csv.",
+        "required": true
+      },
+      {
+        "name": "to",
+        "title": "Frame",
+        "description": "The frame to convert into: llh, ecef or enu.",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "explore-place",
+    "title": "Explore a place",
+    "description": "Find and describe the saved places around a place.",
+    "arguments": [
+      {
+        "name": "place",
+        "title": "Place",
+        "description": "The id of the place.",
+        "required": true
+      },
+      {
+        "name": "radius",
+        "title": "Radius",
+        "description": "The search radius in meters, 10000 when omitted.",
+        "required": false
+      }
+    ]
+  }
+]

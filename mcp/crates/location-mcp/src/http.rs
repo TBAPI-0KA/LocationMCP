@@ -29,8 +29,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::HttpConfig;
 
-/// Builds the router; cancelling `shutdown` closes the MCP sessions and their streams.
-pub fn router(config: &HttpConfig, version: &str, shutdown: &CancellationToken) -> Router {
+/// Builds the router, serving clones of `handler`; cancelling `shutdown` closes the MCP sessions
+/// and their streams.
+pub fn router(
+	config: &HttpConfig,
+	version: &str,
+	handler: LocationMcpServer,
+	shutdown: &CancellationToken,
+) -> Router {
 	let mcp_config = StreamableHttpServerConfig::default()
 		.with_allowed_hosts(config.allowed_hosts.clone())
 		.with_allowed_origins(config.allowed_origins.clone())
@@ -39,7 +45,6 @@ pub fn router(config: &HttpConfig, version: &str, shutdown: &CancellationToken) 
 		.with_max_request_body_bytes(config.max_body_bytes)
 		.with_cancellation_token(shutdown.child_token());
 	// Stateless requests call the factory each time, so it clones one prebuilt handler.
-	let handler = LocationMcpServer::new(version);
 	let mcp: StreamableHttpService<LocationMcpServer, LocalSessionManager> =
 		StreamableHttpService::new(
 			move || Ok(handler.clone()),

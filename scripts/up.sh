@@ -11,27 +11,6 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$REPO_ROOT/scripts/lib/version.sh"
 
-is_windows() {
-	case "$(uname -s)" in
-		MINGW*|MSYS*|CYGWIN*) return 0 ;;
-		*) return 1 ;;
-	esac
-}
-
-# True when something accepts connections on the port. A connection attempt is the one check
-# that behaves the same on every platform: netstat on Windows does not list every listener.
-port_is_listening() {
-	(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
-}
-
-# True when the port lies inside a range Windows reserves (Hyper-V, WSL, Docker).
-port_is_excluded() {
-	is_windows || return 1
-	local ranges
-	ranges="$(netsh interface ipv4 show excludedportrange protocol=tcp 2>/dev/null | tr -d '\r' || true)"
-	awk -v port="$1" '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && port + 0 >= $1 + 0 && port + 0 <= $2 + 0 { found = 1 } END { exit !found }' <<<"$ranges"
-}
-
 # True when one of this project's containers publishes the port.
 port_is_ours() {
 	local published

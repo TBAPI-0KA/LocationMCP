@@ -19,3 +19,17 @@ receive_timeout_ms = 30000
 [log]
 filter = "info,rmcp=warn"
 format = "json"
+
+[service]
+# The location service by its Compose service name.
+url = "http://location-service:43260"
+request_timeout_ms = 10000
+
+[files]
+# Compose mounts the repository's samples here, read-only.
+roots = ["/workspace/samples"]
+max_bytes = 4194304
+max_points = 10000
+
+[tasks]
+poll_interval_ms = 1000
