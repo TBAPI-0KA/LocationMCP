@@ -1295,6 +1295,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1640,6 +1645,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1761,6 +1771,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {

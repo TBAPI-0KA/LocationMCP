@@ -38,6 +38,14 @@ const MARKER_STYLES: Readonly<Record<MarkerKind, L.CircleMarkerOptions>> = {
 	},
 };
 const PATH_STYLE: L.PolylineOptions = { color: ACCENT, weight: 3 };
+/** Where a label sits: right of a marker, above the middle of a path, on the center of an area, so that it hides neither the shape nor its ends. */
+const LABEL_PLACEMENTS: Readonly<
+	Record<"marker" | "path" | "area", L.TooltipOptions>
+> = {
+	marker: { direction: "right", offset: [8, 0] },
+	path: { direction: "top", offset: [0, -6] },
+	area: { direction: "center", offset: [0, 0] },
+};
 const AREA_STYLE: L.PolylineOptions = {
 	color: ACCENT,
 	weight: 2,
@@ -98,6 +106,7 @@ export class LeafletRenderer implements MapRenderer {
 					renderer: this.canvas,
 				}),
 				area,
+				LABEL_PLACEMENTS.area,
 			);
 		}
 		for (const path of scene.paths) {
@@ -107,6 +116,7 @@ export class LeafletRenderer implements MapRenderer {
 					renderer: this.canvas,
 				}),
 				path,
+				LABEL_PLACEMENTS.path,
 			);
 		}
 		for (const marker of scene.markers) {
@@ -116,6 +126,7 @@ export class LeafletRenderer implements MapRenderer {
 					renderer: this.canvas,
 				}),
 				marker,
+				LABEL_PLACEMENTS.marker,
 			);
 		}
 		this.messages.replaceChildren(
@@ -140,12 +151,12 @@ export class LeafletRenderer implements MapRenderer {
 	private add(
 		layer: L.Path,
 		shape: { readonly label?: string; readonly popup?: Popup },
+		placement: L.TooltipOptions,
 	): void {
 		if (shape.label !== undefined) {
 			layer.bindTooltip(labelContent(document, shape.label), {
+				...placement,
 				permanent: true,
-				direction: "right",
-				offset: [8, 0],
 				className: "label",
 			});
 		}

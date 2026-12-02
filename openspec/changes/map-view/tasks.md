@@ -4,7 +4,7 @@
 
 ## 2. Commit "Draw measurements on the map" — archives `add-measurement-drawings`
 
-- [ ] 2.1 Implement `add-measurement-drawings` and archive it
+- [x] 2.1 Implement `add-measurement-drawings` and archive it
 
 ## 3. Commit "Draw conversions on the map" — archives `add-conversion-drawings`
 

@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { sceneBuilderFor } from "../../../src/scenes/index.ts";
 import {
+	areaScene,
+	destinationScene,
+	distanceScene,
+} from "../../../src/scenes/measurements.ts";
+import {
 	deletionScene,
 	nearbyPlacesScene,
 	placePageScene,
@@ -16,8 +21,14 @@ describe("sceneBuilderFor", () => {
 		expect(sceneBuilderFor("delete_place")).toBe(deletionScene);
 	});
 
+	test("maps each measurement tool to its scene", () => {
+		expect(sceneBuilderFor("measure_distance")).toBe(distanceScene);
+		expect(sceneBuilderFor("find_destination")).toBe(destinationScene);
+		expect(sceneBuilderFor("measure_area")).toBe(areaScene);
+	});
+
 	test("has no scene for a tool the map does not draw", () => {
 		expect(sceneBuilderFor("describe_place")).toBeUndefined();
-		expect(sceneBuilderFor("measure_distance")).toBeUndefined();
+		expect(sceneBuilderFor("convert_points")).toBeUndefined();
 	});
 });

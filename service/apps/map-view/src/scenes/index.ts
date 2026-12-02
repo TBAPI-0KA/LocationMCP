@@ -1,3 +1,4 @@
+import { areaScene, destinationScene, distanceScene } from "./measurements.ts";
 import {
 	deletionScene,
 	nearbyPlacesScene,
@@ -15,6 +16,9 @@ const BUILDERS: ReadonlyMap<string, SceneBuilder> = new Map<
 	["create_place", placeScene],
 	["update_place", placeScene],
 	["delete_place", deletionScene],
+	["measure_distance", distanceScene],
+	["find_destination", destinationScene],
+	["measure_area", areaScene],
 ]);
 
 /** The scene builder for a tool's calls; undefined for a tool the map does not draw. */

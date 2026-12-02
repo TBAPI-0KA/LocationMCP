@@ -19,12 +19,15 @@ use crate::support::{Client, ERAS, Era, call, connect_client, spawn_server, stru
 
 const UI_EXTENSION: &str = "io.modelcontextprotocol/ui";
 const VIEW_URI: &str = "ui://location-mcp/map";
-const MAP_TOOLS: [&str; 5] = [
+const MAP_TOOLS: [&str; 8] = [
 	"list_places",
 	"find_nearby_places",
 	"create_place",
 	"update_place",
 	"delete_place",
+	"measure_distance",
+	"find_destination",
+	"measure_area",
 ];
 
 fn eiffel_tower() -> Place {

@@ -169,7 +169,7 @@ describe("MapController", () => {
 	});
 
 	test("says why it draws nothing for an unknown tool, no tool or content it cannot draw", async () => {
-		const unknown: Started = await started(contextFor("measure_distance"));
+		const unknown: Started = await started(contextFor("convert_points"));
 		unknown.listener.toolResult(result({ distance: 1 }));
 		const unnamed: Started = await started({});
 		unnamed.listener.toolResult(result({ items: [LOUVRE] }));
@@ -180,7 +180,7 @@ describe("MapController", () => {
 			...unnamed.renderer.scenes,
 			...unreadable.renderer.scenes,
 		]).toEqual([
-			messageScene("The map does not draw the results of measure_distance."),
+			messageScene("The map does not draw the results of convert_points."),
 			messageScene(NO_TOOL),
 			messageScene(CANNOT_DRAW),
 		]);
