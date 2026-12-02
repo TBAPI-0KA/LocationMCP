@@ -1,4 +1,5 @@
 mod batch;
+mod elicitation;
 mod files;
 mod prompts;
 mod resources;

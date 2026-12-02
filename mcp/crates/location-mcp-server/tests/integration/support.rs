@@ -6,13 +6,17 @@ use location_client::service::{LocationService, MockLocationService};
 use location_mcp_server::{
 	LocationMcpServer,
 	batch::{Batches, watcher::MockJobWatcher},
+	elicitation::state::{RequestStates, STATE_TTL},
 	files::MockFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
 };
 use rmcp::{
 	ClientHandler, ClientLifecycleMode, ClientServiceExt, ErrorData, RoleClient, ServiceError,
 	ServiceExt,
-	model::{CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion, Resource},
+	model::{
+		CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion, RequestStateCodec,
+		Resource,
+	},
 	service::RunningService,
 };
 use serde_json::Value;
@@ -68,7 +72,13 @@ pub fn spawn_server_with_buffer(
 	buffer: usize,
 ) -> tokio::io::DuplexStream {
 	serve(
-		LocationMcpServer::new("dev", service, subscriptions, &unused_batches()),
+		LocationMcpServer::new(
+			"dev",
+			service,
+			subscriptions,
+			&unused_batches(),
+			&request_states(),
+		),
 		buffer,
 	)
 }
@@ -83,6 +93,14 @@ pub fn serve(handler: LocationMcpServer, buffer: usize) -> tokio::io::DuplexStre
 		anyhow::Ok(())
 	});
 	client_io
+}
+
+/// The sealing of the questions' state, with a fixed key and the server's time to live.
+pub fn request_states() -> RequestStates {
+	RequestStates::new(
+		RequestStateCodec::try_new([7; 32]).expect("a key of 32 bytes"),
+		STATE_TTL,
+	)
 }
 
 /// What the batch tools need, for a test that must not use it: the mocks have no expectations.
@@ -124,8 +142,8 @@ pub async fn connect_without_service(era: Era) -> Client {
 }
 
 /// Calls `name` with `arguments`, a JSON object: its result, or the protocol error it answered.
-pub async fn try_call(
-	client: &Client,
+pub async fn try_call<H: ClientHandler>(
+	client: &RunningService<RoleClient, H>,
 	name: &'static str,
 	arguments: Value,
 ) -> Result<CallToolResult, ErrorData> {
@@ -141,7 +159,11 @@ pub async fn try_call(
 }
 
 /// Calls `name` with `arguments`, a JSON object; a protocol error fails the test.
-pub async fn call(client: &Client, name: &'static str, arguments: Value) -> CallToolResult {
+pub async fn call<H: ClientHandler>(
+	client: &RunningService<RoleClient, H>,
+	name: &'static str,
+	arguments: Value,
+) -> CallToolResult {
 	try_call(client, name, arguments)
 		.await
 		.unwrap_or_else(|error| panic!("{name}: {error}"))

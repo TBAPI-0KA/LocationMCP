@@ -38,7 +38,7 @@ use rmcp::{
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use crate::support::{Era, connect_client, eventually, serve, within};
+use crate::support::{Era, connect_client, eventually, request_states, serve, within};
 
 const JOB_ID: &str = "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91";
 /// The interval of the tasks, as `[tasks] poll_interval_ms` sets it.
@@ -263,7 +263,7 @@ async fn connect(
 		poll_interval: TASK_POLL,
 	};
 	let io = serve(
-		LocationMcpServer::new("dev", &service, &hub, &batches),
+		LocationMcpServer::new("dev", &service, &hub, &batches, &request_states()),
 		64 * 1024,
 	);
 	let mut config = era.client_config();

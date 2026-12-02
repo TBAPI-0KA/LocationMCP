@@ -13,9 +13,11 @@ use location_mcp::{config::HttpConfig, http};
 use location_mcp_server::{
 	LocationMcpServer,
 	batch::{Batches, watcher::MockJobWatcher},
+	elicitation::state::{RequestStates, STATE_TTL},
 	files::MockFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub},
 };
+use rmcp::model::RequestStateCodec;
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -25,6 +27,10 @@ pub const GRACE_MS: u64 = 5000;
 pub const MAX_BODY_BYTES: usize = 1_048_576;
 /// Short, so that a stalled request is cut off soon; it closes a connection idle that long too.
 pub const RECEIVE_TIMEOUT_MS: u64 = 1000;
+/// The key of the tests' request states: 32 bytes, the base64 of `[request_state] key`.
+pub const REQUEST_STATE_KEY: [u8; 32] = [7; 32];
+/// [`REQUEST_STATE_KEY`] as the configuration writes it.
+pub const REQUEST_STATE_KEY_BASE64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const DEADLINE: Duration = Duration::from_secs(10);
 /// How often a wait for a condition looks again.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -87,7 +93,11 @@ pub async fn start_server_with_batches(
 	let addr = listener.local_addr().expect("local address");
 	let config = http_config(addr);
 	let shutdown = CancellationToken::new();
-	let handler = LocationMcpServer::new(VERSION, &service, &subscriptions, batches);
+	let states = RequestStates::new(
+		RequestStateCodec::try_new(REQUEST_STATE_KEY).expect("a key of 32 bytes"),
+		STATE_TTL,
+	);
+	let handler = LocationMcpServer::new(VERSION, &service, &subscriptions, batches, &states);
 	let router = http::router(&config, VERSION, handler, &shutdown);
 	let token = shutdown.clone();
 	let task = tokio::spawn(async move { http::serve(listener, router, token, &config).await });
@@ -99,7 +109,8 @@ pub async fn start_server_with_batches(
 }
 
 /// A configuration file for the binary that binds, or is checked at, `bind`, calls the location
-/// service at `service`, and reads files from `directory`, where it is written.
+/// service at `service`, reads files from `directory`, where it is written, and seals request
+/// states with [`REQUEST_STATE_KEY`].
 pub fn write_config(directory: &Path, bind: SocketAddr, service: SocketAddr) -> PathBuf {
 	let path = directory.join("location-mcp.test.toml");
 	let text = format!(
@@ -126,6 +137,9 @@ max_points = 10000
 
 [tasks]
 poll_interval_ms = 1000
+
+[request_state]
+key = "{REQUEST_STATE_KEY_BASE64}"
 "#
 	);
 	std::fs::write(&path, text).expect("write configuration");

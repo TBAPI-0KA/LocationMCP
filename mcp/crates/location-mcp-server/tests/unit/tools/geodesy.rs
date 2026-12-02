@@ -18,6 +18,9 @@ use location_mcp_server::tools::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::failure;
+use crate::elicitation::{accepted, answering, not_to_be_asked, without_elicitation};
+
 const ORIGIN: LlhPoint = LlhPoint {
 	latitude: 48.8584,
 	longitude: 2.2945,
@@ -64,16 +67,17 @@ async fn a_conversion_sends_the_point_in_its_frame_with_height_zero_by_default()
 	let service = converting(expected, ConvertedPoint::Ecef(EQUATOR));
 	let result = convert_coordinates(
 		service,
+		without_elicitation(),
 		arguments(
 			json!({ "from": "llh", "to": "ecef", "point": { "latitude": 0, "longitude": 0 } }),
 		),
 	)
 	.await;
 	assert_eq!(
-		result,
-		Ok(ConversionResult {
+		result.expect("a conversion"),
+		ConversionResult {
 			point: ConvertedPoint::Ecef(EQUATOR)
-		})
+		}
 	);
 }
 
@@ -89,8 +93,10 @@ async fn an_enu_conversion_sends_its_origin() {
 		origin: Some(ORIGIN),
 	};
 	let service = converting(expected, ConvertedPoint::Llh(ORIGIN));
+	// The call gives the origin, so the user is not asked.
 	let result = convert_coordinates(
 		service,
+		not_to_be_asked(),
 		arguments(json!({
 			"from": "enu",
 			"to": "llh",
@@ -100,10 +106,45 @@ async fn an_enu_conversion_sends_its_origin() {
 	)
 	.await;
 	assert_eq!(
-		result,
-		Ok(ConversionResult {
+		result.expect("a conversion"),
+		ConversionResult {
 			point: ConvertedPoint::Llh(ORIGIN)
-		})
+		}
+	);
+}
+
+#[tokio::test]
+async fn an_enu_conversion_without_origin_converts_relative_to_the_origin_the_user_gives() {
+	let expected = ConversionRequest {
+		point: SourcePoint::Llh(LlhPoint {
+			latitude: 48.8606,
+			longitude: 2.3376,
+			height: 0.0,
+		}),
+		to: Frame::Enu,
+		origin: Some(ORIGIN),
+	};
+	let offsets = EnuPoint {
+		east: 3200.0,
+		north: 2400.0,
+		up: -1.2,
+	};
+	let service = converting(expected, ConvertedPoint::Enu(offsets));
+	let result = convert_coordinates(
+		service,
+		answering(accepted(
+			json!({ "latitude": 48.8584, "longitude": 2.2945 }),
+		)),
+		arguments(
+			json!({ "from": "llh", "to": "enu", "point": { "latitude": 48.8606, "longitude": 2.3376 } }),
+		),
+	)
+	.await;
+	assert_eq!(
+		result.expect("a conversion"),
+		ConversionResult {
+			point: ConvertedPoint::Enu(offsets)
+		}
 	);
 }
 
@@ -128,27 +169,30 @@ async fn a_point_that_does_not_match_from_names_the_expected_members() {
 		),
 	];
 	for (from, point, members) in cases {
-		let failure = convert_coordinates(
-			no_service(),
-			arguments(json!({ "from": from, "to": "llh", "point": point, "origin": ORIGIN })),
-		)
-		.await
-		.expect_err("a mismatch");
+		// The point is checked first, so the user is not asked for the origin of a call that fails.
+		let failure = failure(
+			convert_coordinates(
+				no_service(),
+				not_to_be_asked(),
+				arguments(json!({ "from": from, "to": "llh", "point": point })),
+			)
+			.await,
+		);
 		assert!(failure.text().starts_with("point: "), "{failure:?}");
 		assert!(failure.text().contains(members), "{from}: {failure:?}");
 	}
 }
 
 #[tokio::test]
-async fn an_enu_frame_without_origin_names_origin() {
+async fn an_enu_frame_without_origin_names_origin_to_a_client_that_cannot_be_asked() {
 	let cases = [
 		json!({ "from": "llh", "to": "enu", "point": { "latitude": 0, "longitude": 0 } }),
 		json!({ "from": "enu", "to": "llh", "point": { "east": 0, "north": 0, "up": 0 } }),
 	];
 	for case in cases {
-		let failure = convert_coordinates(no_service(), arguments(case))
-			.await
-			.expect_err("no origin");
+		let failure = failure(
+			convert_coordinates(no_service(), without_elicitation(), arguments(case)).await,
+		);
 		assert!(failure.text().starts_with("origin: "), "{failure:?}");
 	}
 }

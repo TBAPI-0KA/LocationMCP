@@ -12,14 +12,16 @@ use location_client::{
 use location_mcp_server::{
 	LocationMcpServer,
 	batch::{Batches, watcher::FeedJobWatcher},
+	elicitation::state::{RequestStates, STATE_TTL},
 	files::fs::FsFileAccess,
 	subscriptions::{SubscriptionHub, hub::InMemorySubscriptionHub, relay::EventRelay},
 };
+use rmcp::model::RequestStateCodec;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-	config::{Config, ServiceConfig},
+	config::{Config, RequestStateConfig, ServiceConfig},
 	healthcheck, http, logging, shutdown, stdio, version,
 };
 
@@ -84,7 +86,9 @@ impl Cli {
 				let feed = event_feed(&config.service, &shutdown)?;
 				let subscriptions = subscription_hub(feed.as_ref());
 				let batches = batches(&config, &service, &feed)?;
-				let handler = LocationMcpServer::new(&version, &service, &subscriptions, &batches);
+				let states = request_states(config.request_state.as_ref())?;
+				let handler =
+					LocationMcpServer::new(&version, &service, &subscriptions, &batches, &states);
 				match transport {
 					Transport::Stdio => stdio::serve(&version, handler, shutdown).await,
 					Transport::Http => {
@@ -131,6 +135,21 @@ fn subscription_hub(feed: &dyn EventFeed) -> Arc<dyn SubscriptionHub> {
 	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
 	EventRelay::new(Arc::clone(&hub)).spawn(feed);
 	hub
+}
+
+/// The sealing of the questions' `requestState`, with the configured key, or else with 32 random
+/// bytes: a key of this process alone, so its states open nowhere else.
+fn request_states(config: Option<&RequestStateConfig>) -> anyhow::Result<RequestStates> {
+	let key = if let Some(config) = config {
+		config.key_bytes().map_err(anyhow::Error::msg)?
+	} else {
+		let mut key = vec![0; RequestStateCodec::MIN_KEY_LENGTH];
+		getrandom::fill(&mut key)
+			.map_err(|error| anyhow::anyhow!("generating the request state key: {error}"))?;
+		key
+	};
+	let codec = RequestStateCodec::try_new(key).context("building the request state codec")?;
+	Ok(RequestStates::new(codec, STATE_TTL))
 }
 
 /// What the batch tools need besides the service: the allowed directories with their limits, and

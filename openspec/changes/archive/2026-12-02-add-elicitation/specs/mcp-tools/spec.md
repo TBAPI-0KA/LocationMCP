@@ -32,7 +32,7 @@
 
 ### Requirement: Delete a place
 
-`delete_place` SHALL answer an object with `deleted` and `place`, and SHALL first ask the client to confirm, as the `mcp-elicitation` requirements describe. On confirmation it SHALL delete the place with the given `id` and answer `deleted` true with the place as it was; when the user does not confirm, it SHALL delete nothing and answer, in a result that is not an error, `deleted` false with the place as it is. A client without elicitation SHALL be answered as if it had confirmed, without a question. An unknown `id` SHALL be answered with an `isError` result naming it.
+`delete_place` SHALL first ask the client to confirm, as the `mcp-elicitation` requirements describe, and answer an object with `deleted` and `place`. On confirmation it SHALL delete the place and answer `deleted` true with the place as it was; otherwise it SHALL delete nothing and answer, without an error, `deleted` false with the place as it is. A client without elicitation SHALL be treated as confirming, without a question. An unknown `id` SHALL get an `isError` result naming it.
 
 #### Scenario: Deleted
 

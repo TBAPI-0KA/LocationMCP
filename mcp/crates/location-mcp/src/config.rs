@@ -7,6 +7,8 @@ use std::{
 	time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rmcp::model::RequestStateCodec;
 use serde::Deserialize;
 use url::Url;
 
@@ -48,6 +50,8 @@ pub struct Config {
 	pub service: ServiceConfig,
 	pub files: FilesConfig,
 	pub tasks: TasksConfig,
+	/// The only optional section: without it, each process seals with a key of its own.
+	pub request_state: Option<RequestStateConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -141,6 +145,32 @@ impl TasksConfig {
 	}
 }
 
+/// The key that seals the `requestState` of the questions asked 2026-07-28 clients, so that
+/// processes that share it accept each other's states.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestStateConfig {
+	/// Base64, with the standard alphabet and padding, of at least 32 bytes.
+	pub key: String,
+}
+
+impl RequestStateConfig {
+	/// The bytes of `key`.
+	///
+	/// # Errors
+	/// The problem, worded as [`ConfigError::Invalid`] words it, when `key` is not base64 or
+	/// decodes to fewer bytes than a key needs.
+	pub fn key_bytes(&self) -> Result<Vec<u8>, &'static str> {
+		let bytes = STANDARD
+			.decode(&self.key)
+			.map_err(|_| "must be base64 with the standard alphabet and padding")?;
+		if bytes.len() < RequestStateCodec::MIN_KEY_LENGTH {
+			return Err("must decode to at least 32 bytes");
+		}
+		Ok(bytes)
+	}
+}
+
 impl Config {
 	/// Reads and validates the file at `path`, and canonicalizes the roots of `[files]`.
 	///
@@ -225,6 +255,12 @@ impl Config {
 		}
 		if config.tasks.poll_interval_ms < MIN_POLL_INTERVAL_MS {
 			return Err(invalid("tasks.poll_interval_ms", "must be at least 250"));
+		}
+		// The message names the key and never echoes its value.
+		if let Some(request_state) = &config.request_state
+			&& let Err(problem) = request_state.key_bytes()
+		{
+			return Err(invalid("request_state.key", problem));
 		}
 		let directory = path.parent().unwrap_or(Path::new(""));
 		for root in &mut config.files.roots {

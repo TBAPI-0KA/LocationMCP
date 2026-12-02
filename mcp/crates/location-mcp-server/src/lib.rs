@@ -1,6 +1,7 @@
 //! The MCP surface of Location MCP: the handler both transports and the tests serve.
 
 pub mod batch;
+pub mod elicitation;
 pub mod files;
 pub mod prompts;
 pub mod resources;
@@ -27,14 +28,15 @@ use rmcp::{
 		CompleteRequestParams, CompleteResult, DiscoverResult, GetPromptRequestParams,
 		GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, InitializeRequestParams,
 		InitializeResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
-		ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-		ServerCapabilities, ServerConfig, SubscribeRequestParams, SubscriptionFilter,
-		UnsubscribeRequestParams, UpdateTaskParams,
+		ListToolsResult, PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams,
+		ReadResourceResponse, ServerCapabilities, ServerConfig, SubscribeRequestParams,
+		SubscriptionFilter, UnsubscribeRequestParams, UpdateTaskParams,
 	},
 	service::{MaybeSendFuture, RequestContext, SubscriptionContext},
 };
 
 use batch::Batches;
+use elicitation::state::RequestStates;
 use files::FileAccess;
 use resources::uri::ResourceUri;
 use subscriptions::{SessionId, SubscriptionHub, accepted_filter};
@@ -82,6 +84,12 @@ pub const LISTING_TTL_MS: u64 = 300_000;
 /// How long a 2026-07-28 client may cache live data, the resource listing and reads: not at all.
 pub const LIVE_TTL_MS: u64 = 0;
 
+/// Whether a request of revision `version` is modern, 2026-07-28 or later; earlier revisions are
+/// the legacy era.
+pub(crate) fn is_modern(version: Option<&ProtocolVersion>) -> bool {
+	version.is_some_and(|version| version.as_str() >= ProtocolVersion::V_2026_07_28.as_str())
+}
+
 /// MCP handler; one instance per legacy session, or a clone per stateless request. The clones
 /// share what the handler holds, except the legacy session an instance serves and the listen
 /// streams it is registering.
@@ -103,20 +111,22 @@ pub struct LocationMcpServer {
 impl LocationMcpServer {
 	/// `version` is the commit the build records, or `dev`; `service` is the location service the
 	/// tools and resources call; `subscriptions` holds the listeners of change notifications;
-	/// `batches` is what the batch tools and tasks need besides the service.
+	/// `batches` is what the batch tools and tasks need besides the service; `states` seals the
+	/// state of the questions the tools ask 2026-07-28 clients.
 	#[must_use]
 	pub fn new(
 		version: impl Into<String>,
 		service: &Arc<dyn LocationService>,
 		subscriptions: &Arc<dyn SubscriptionHub>,
 		batches: &Batches,
+		states: &RequestStates,
 	) -> Self {
 		Self {
 			version: version.into(),
 			tools: Arc::new(
-				tools::geodesy::router(service)
-					+ tools::places::router(service)
-					+ tools::batch::router(service, batches),
+				tools::geodesy::router(service, states)
+					+ tools::places::router(service, states)
+					+ tools::batch::router(service, batches, states),
 			),
 			prompts: Arc::new(prompts::router(service)),
 			service: Arc::clone(service),

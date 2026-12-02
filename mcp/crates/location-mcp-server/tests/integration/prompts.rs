@@ -26,7 +26,8 @@ use rmcp::{
 use serde_json::{Value, json};
 
 use crate::support::{
-	Client, ERAS, Era, connect, connect_client, connect_without_service, serve, within,
+	Client, ERAS, Era, connect, connect_client, connect_without_service, request_states, serve,
+	within,
 };
 
 const LOUVRE_ID: &str = "0197f3a2-6c1e-7b52-9d4a-000000000001";
@@ -357,7 +358,7 @@ async fn the_path_completes_from_the_allowed_directories_only() {
 			poll_interval: Duration::from_secs(1),
 		};
 		let io = serve(
-			LocationMcpServer::new("dev", &service, &hub, &batches),
+			LocationMcpServer::new("dev", &service, &hub, &batches, &request_states()),
 			64 * 1024,
 		);
 		let client = connect_client(io, era, era.client_config()).await;

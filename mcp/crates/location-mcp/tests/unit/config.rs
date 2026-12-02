@@ -214,3 +214,54 @@ fn accepts_the_shortest_poll_interval() {
 	let config = parse(&text).expect("valid configuration");
 	assert_eq!(config.tasks.poll_interval(), Duration::from_millis(250));
 }
+
+/// 32 bytes of 7, as base64.
+const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+fn with_request_state(section: &str) -> String {
+	format!("{VALID}\n[request_state]\n{section}\n")
+}
+
+#[test]
+fn without_a_request_state_section_each_process_makes_its_own_key() {
+	let config = parse(VALID).expect("valid configuration");
+	assert!(config.request_state.is_none());
+}
+
+#[test]
+fn a_request_state_key_is_base64_of_at_least_32_bytes() {
+	let config =
+		parse(&with_request_state(&format!("key = \"{KEY}\""))).expect("valid configuration");
+	let section = config.request_state.expect("the section");
+	assert_eq!(section.key_bytes(), Ok(vec![7; 32]));
+}
+
+#[test]
+fn rejects_a_request_state_key_that_is_not_base64_or_too_short_naming_it_and_not_its_value() {
+	let short = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"; // 30 bytes
+	for (key, problem) in [
+		("not base64!", "base64"),
+		(short, "at least 32 bytes"),
+		("", "at least 32 bytes"),
+	] {
+		let message = parse(&with_request_state(&format!("key = \"{key}\"")))
+			.unwrap_err()
+			.to_string();
+		assert!(message.contains("request_state.key"), "{message}");
+		assert!(message.contains(problem), "{message}");
+		assert!(key.is_empty() || !message.contains(key), "{message}");
+	}
+}
+
+#[test]
+fn rejects_an_unknown_request_state_key_naming_it() {
+	let text = with_request_state(&format!("key = \"{KEY}\"\nrotate = true"));
+	let message = parse(&text).unwrap_err().to_string();
+	assert!(message.contains("rotate"), "{message}");
+}
+
+#[test]
+fn rejects_a_request_state_section_without_its_key() {
+	let message = parse(&with_request_state("")).unwrap_err().to_string();
+	assert!(message.contains("key"), "{message}");
+}

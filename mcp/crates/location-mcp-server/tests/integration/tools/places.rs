@@ -87,7 +87,12 @@ async fn each_tool_answers_with_structured_content_in_both_eras() {
 			json!({ "id": ID, "description": null }),
 			place.clone(),
 		),
-		("delete_place", json!({ "id": ID }), place.clone()),
+		// A client without elicitation deletes without a question.
+		(
+			"delete_place",
+			json!({ "id": ID }),
+			json!({ "deleted": true, "place": place }),
+		),
 	];
 	for era in ERAS {
 		let client = connect(service.clone(), era).await;

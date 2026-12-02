@@ -219,7 +219,7 @@ Two tools convert many points as one batch job of the service:
 - `convert_points`: `from`, `to`, `points` (at least one, each in the members of `from`, as the `point` of `convert_coordinates`) and `origin`.
 - `convert_file`: `path`, `to`, and optionally `from` and `origin`. The file declares its frame; a `from` that differs is an error.
 
-`origin`, an LLH point, is required when either frame is `enu`, the file's included. The tools check it before they create a job: before reading the file when the call names `enu` in `from` or `to`, and right after parsing it when only the file's columns reveal ENU.
+`origin`, an LLH point, is required when either frame is `enu`, the file's included. When the call gives none, the tools ask the user for it, as Questions to the user describes, before they create a job: before reading the file when the call names `enu` in `from` or `to`, and right after parsing it when only the file's columns reveal ENU.
 
 How a call is answered depends on the client:
 
@@ -271,6 +271,25 @@ In Claude Code the prompts are slash commands named after their server, listed a
 ```
 
 Ask for `list_places` first to get ids. Claude Code documents no argument completion, so the integration tests cover it in both protocol eras.
+
+## Questions to the user
+
+Two calls ask the user with a form, through form-mode elicitation:
+
+- **The ENU origin.** `convert_coordinates`, `convert_points` and `convert_file`, called with `from` or `to` `enu` and no `origin`, ask for it: `latitude` (-90 to 90) and `longitude` (-180 to 180), both required, and `height`, 0 by default. The answer is the origin of the conversion. A decline, a cancel, or an answer that is no point in those ranges ends the call with an `isError` result naming `origin`, and the service is not called. The batch tools ask before they create a job, as Batch conversions describes.
+- **The confirmation of a deletion.** `delete_place` reads the place, then asks with one boolean, `confirm`, false by default, and a message naming the place and its coordinates. `confirm` true deletes the place and answers `deleted` true with the place as it was; any other answer deletes nothing and answers `deleted` false with the place as it is, which is no error. An unknown id is an `isError` result naming it, without a question.
+
+How the server asks depends on the client:
+
+| Client                                    | How it is asked                                                                                                                                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-07-28, declares `elicitation`        | The call answers `input_required` with one `elicitation/create` request, under the key `origin` or `confirm`, and a sealed `requestState`. The client retries the call with the state and the answer in `inputResponses`. |
+| 2025-11-25, declares `elicitation`        | An `elicitation/create` request during the call. Cancelling the call ends the question, and nothing changes.                                                                                                              |
+| Declares no elicitation, or URL mode only | Not asked: the origin error, and the deletion without a question, the host's tool approval and the tool's destructive annotation standing in.                                                                             |
+
+A `requestState` is signed with HMAC-SHA256 and holds only the question's name. It opens for 10 minutes, and only for a retry of the same tool with the same arguments; a retry whose state is missing, altered, expired or sealed for another call is asked again, not failed. A batch of a 2026-07-28 client with the Tasks extension gets its task only once the answer is in. The `[request_state]` section of Configuration sets the key.
+
+Claude Code shows each question as a dialog in the terminal, in both protocol eras. Ask, for example, "Convert latitude 48.8606, longitude 2.3376 to ENU" without naming an origin, or for the deletion of a saved place.
 
 ## Running from source
 
@@ -350,6 +369,8 @@ The MCP server's `[files]` section sets what `convert_file` reads:
 
 Its `[tasks]` section has `poll_interval_ms`, 1000: the `pollIntervalMs` of every task and the interval at which a call that waits for its job reads it while the event stream is down. It must be at least 250, the shortest interval Claude Code polls at.
 
+Its `[request_state]` section is the only optional one, and the shipped files omit it. Its one key, `key`, is base64 of at least 32 bytes (`openssl rand -base64 32` makes one), and it seals the `requestState` of the questions asked 2026-07-28 clients. Without the section each process generates a key of 32 random bytes at startup, so a state opens only at the process that sealed it: a retry that reaches another process, or the same one after a restart, is asked again. Processes that share a configured key accept each other's states. A key that is not base64 or decodes to fewer than 32 bytes stops the server at startup, naming `request_state.key`.
+
 ## Tests
 
 ```bash
@@ -366,7 +387,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, resources, subscriptions, batch conversions, tasks and prompts in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks and prompts in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.

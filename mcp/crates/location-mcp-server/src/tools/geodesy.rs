@@ -22,17 +22,29 @@ use serde::{
 };
 
 use super::{
-	Definition, Effect,
+	Definition, Effect, Halt, asking_route,
 	errors::{Subject, ToolFailure},
 	route,
 };
-use crate::LocationMcpServer;
+use crate::{
+	LocationMcpServer,
+	elicitation::{origin::resolve_origin, questioner::Questioner, state::RequestStates},
+};
 
-/// The routes of `convert_coordinates`, `measure_distance`, `find_destination` and `measure_area`.
+/// The routes of `convert_coordinates`, `measure_distance`, `find_destination` and `measure_area`;
+/// `convert_coordinates` asks for a missing ENU origin, with states sealed by `states`.
 #[must_use]
-pub fn router(service: &Arc<dyn LocationService>) -> ToolRouter<LocationMcpServer> {
+pub fn router(
+	service: &Arc<dyn LocationService>,
+	states: &RequestStates,
+) -> ToolRouter<LocationMcpServer> {
 	ToolRouter::new()
-		.with_route(route(&CONVERT_COORDINATES, service, convert_coordinates))
+		.with_route(asking_route(
+			&CONVERT_COORDINATES,
+			service,
+			states,
+			convert_coordinates,
+		))
 		.with_route(route(&MEASURE_DISTANCE, service, measure_distance))
 		.with_route(route(&FIND_DESTINATION, service, find_destination))
 		.with_route(route(&MEASURE_AREA, service, measure_area))
@@ -233,41 +245,41 @@ pub struct MeasureAreaArguments {
 	vertices: Vec<Llh>,
 }
 
-/// `convert_coordinates`: the point in the frame `to`.
+/// `convert_coordinates`: the point in the frame `to`. Once `point` has the members of `from`, a
+/// conversion from or to `enu` without `origin` asks the user for it through `questioner`.
 ///
 /// # Errors
-/// When `point` lacks the members of `from` or has others, when `origin` is missing although a
-/// frame is ENU, or when the service fails.
+/// When `point` lacks the members of `from` or has others, while the client is asked for the
+/// origin, when no origin is given, or when the service fails.
 pub async fn convert_coordinates(
 	service: Arc<dyn LocationService>,
+	questioner: Questioner,
 	arguments: ConvertCoordinatesArguments,
-) -> Result<ConversionResult, ToolFailure> {
-	let request = conversion_request(arguments)?;
-	service
-		.convert(&request)
-		.await
-		.map_err(|error| ToolFailure::service(&error, Subject::default()))
-}
-
-/// The request of a conversion, once `point` has the members of `from` and an ENU frame has its
-/// origin.
-fn conversion_request(
-	arguments: ConvertCoordinatesArguments,
-) -> Result<ConversionRequest, ToolFailure> {
+) -> Result<ConversionResult, Halt> {
 	let ConvertCoordinatesArguments {
 		from,
 		to,
 		point,
 		origin,
 	} = arguments;
-	let point = match from {
+	let point = source_point(from, point)?;
+	let origin = resolve_origin(&questioner, Some(from), to, origin.map(LlhPoint::from)).await?;
+	let request = ConversionRequest { point, to, origin };
+	let result = service
+		.convert(&request)
+		.await
+		.map_err(|error| ToolFailure::service(&error, Subject::default()))?;
+	Ok(result)
+}
+
+/// `point` in the members of `from`.
+fn source_point(from: Frame, point: PointMembers) -> Result<SourcePoint, ToolFailure> {
+	match from {
 		Frame::Llh => read_point::<Llh, _>(point).map(SourcePoint::Llh),
 		Frame::Ecef => read_point::<Ecef, _>(point).map(SourcePoint::Ecef),
 		Frame::Enu => read_point::<Enu, _>(point).map(SourcePoint::Enu),
 	}
-	.ok_or_else(|| ToolFailure::new(format!("point: a point in {}.", members_of(from))))?;
-	let origin = checked_origin(Some(from), to, origin)?;
-	Ok(ConversionRequest { point, to, origin })
+	.ok_or_else(|| ToolFailure::new(format!("point: a point in {}.", members_of(from))))
 }
 
 /// `points` in the members of `from`, all of that frame; a failure names the first point that has
@@ -291,22 +303,6 @@ pub(super) fn source_points(
 		Frame::Enu => read_all::<Enu, _>(points).map(SourcePoints::Enu),
 	}
 	.map_err(|index| ToolFailure::new(format!("points[{index}]: a point in {}.", members_of(from))))
-}
-
-/// The origin of a conversion from `from`, when it is known, to `to`: required when either frame
-/// is ENU.
-pub(super) fn checked_origin(
-	from: Option<Frame>,
-	to: Frame,
-	origin: Option<Llh>,
-) -> Result<Option<LlhPoint>, ToolFailure> {
-	if origin.is_none() && (from == Some(Frame::Enu) || to == Frame::Enu) {
-		return Err(ToolFailure::new(
-			"origin: required when `from` or `to` is `enu`, as the LLH point at the origin of the \
-			 local tangent plane.",
-		));
-	}
-	Ok(origin.map(LlhPoint::from))
 }
 
 /// `members` as a point of the frame `T`, when they are exactly that frame's members.

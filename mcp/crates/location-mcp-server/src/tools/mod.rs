@@ -10,14 +10,28 @@ use std::sync::Arc;
 
 use location_client::{places::Place, service::LocationService};
 use rmcp::{
-	ErrorData,
-	handler::server::router::tool::ToolRoute,
-	model::{CallToolResult, ContentBlock, JsonObject, Resource, Tool, ToolAnnotations},
+	ErrorData, RoleServer,
+	handler::server::{
+		router::tool::ToolRoute,
+		tool::{InputResponses, RequestState},
+	},
+	model::{
+		CallToolResponse, CallToolResult, ContentBlock, InputRequiredResult, JsonObject, Resource,
+		Tool, ToolAnnotations,
+	},
+	service::RequestContext,
 };
 use schemars::JsonSchema;
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{LocationMcpServer, resources::place_link};
+use crate::{
+	LocationMcpServer,
+	elicitation::{
+		questioner::{Call, Questioner},
+		state::RequestStates,
+	},
+	resources::place_link,
+};
 use errors::ToolFailure;
 
 /// What a tool does to the service's data, which fixes its annotations. No tool reaches beyond the
@@ -60,6 +74,31 @@ struct Definition {
 pub trait LinkedPlaces {
 	/// The places to link, in the order of the output.
 	fn linked_places(&self) -> Vec<&Place>;
+}
+
+/// How a call that may ask the user ends before its output: with a failure, or with the question
+/// the client answers by retrying the call.
+#[derive(Debug)]
+pub enum Halt {
+	/// The text of the call's `isError` result.
+	Failure(ToolFailure),
+	/// The `input_required` result that asks the question.
+	Question(InputRequiredResult),
+}
+
+impl From<ToolFailure> for Halt {
+	fn from(failure: ToolFailure) -> Self {
+		Self::Failure(failure)
+	}
+}
+
+impl From<Halt> for CallToolResponse {
+	fn from(halt: Halt) -> Self {
+		match halt {
+			Halt::Failure(failure) => CallToolResult::from(failure).into(),
+			Halt::Question(result) => result.into(),
+		}
+	}
 }
 
 /// The route of a tool whose handler `run` takes the arguments as an `A` and answers an `O`.
@@ -126,6 +165,45 @@ where
 			}
 		}
 	})
+}
+
+/// The route of a tool whose handler `run` may ask the user: it takes the call's questioner too,
+/// and ends with an `O`, a failure, or a question. Its result links nothing.
+fn asking_route<A, O, F, Fut>(
+	definition: &Definition,
+	service: &Arc<dyn LocationService>,
+	states: &RequestStates,
+	run: F,
+) -> ToolRoute<LocationMcpServer>
+where
+	A: DeserializeOwned + JsonSchema + Send + 'static,
+	O: Serialize + JsonSchema + Send + 'static,
+	F: Fn(Arc<dyn LocationService>, Questioner, A) -> Fut + Copy + Send + Sync + 'static,
+	Fut: Future<Output = Result<O, Halt>> + Send + 'static,
+{
+	let tool = declare::<A, O>(definition);
+	let (service, states, name) = (Arc::clone(service), states.clone(), definition.name);
+	ToolRoute::new(
+		tool,
+		move |arguments: JsonObject,
+		      context: RequestContext<RoleServer>,
+		      RequestState(state): RequestState,
+		      InputResponses(responses): InputResponses| {
+			let service = Arc::clone(&service);
+			let call = Call::new(name, arguments.clone(), &context, state, responses);
+			let questioner = Questioner::new(&states, call);
+			async move {
+				let outcome = match decode(arguments) {
+					Ok(arguments) => run(service, questioner, arguments).await,
+					Err(failure) => Err(failure.into()),
+				};
+				match outcome {
+					Ok(output) => success(&output, Vec::new()).map(CallToolResponse::from),
+					Err(halt) => Ok(halt.into()),
+				}
+			}
+		},
+	)
 }
 
 /// The listing entry of a tool: its definition, with the input schema of `A` and the output schema

@@ -5,23 +5,27 @@ use std::{future::ready, sync::Arc};
 
 use futures::future::BoxFuture;
 use location_client::{
-	conversions::BatchConversionRequest, coordinates::Frame, jobs::Job, service::LocationService,
+	conversions::BatchConversionRequest,
+	coordinates::{Frame, LlhPoint},
+	jobs::Job,
+	service::LocationService,
 };
 use rmcp::{
 	RoleServer,
-	handler::server::router::tool::{ToolRoute, ToolRouter},
-	model::{
-		CallToolResponse, CallToolResult, JsonObject, ProgressNotificationParam, ProtocolVersion,
+	handler::server::{
+		router::tool::{ToolRoute, ToolRouter},
+		tool::{InputResponses, RequestState},
 	},
+	model::{CallToolResponse, CallToolResult, JsonObject, ProgressNotificationParam},
 	service::RequestContext,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
-	Definition, Effect, declare, decode,
+	Definition, Effect, Halt, declare, decode,
 	errors::{Subject, ToolFailure},
-	geodesy::{Llh, PointMembers, checked_origin, source_points},
+	geodesy::{Llh, PointMembers, source_points},
 };
 use crate::{
 	LocationMcpServer,
@@ -31,17 +35,25 @@ use crate::{
 		task,
 		watcher::{Outcome, Progress},
 	},
+	elicitation::{
+		origin::resolve_origin,
+		questioner::{Call, Questioner},
+		state::RequestStates,
+	},
 	files::{FileAccess, FilePoints, PointLocation},
+	is_modern,
 };
 
 /// The answer to a call that was cancelled while its job ran.
 const CALL_CANCELLED: &str = "The call was cancelled, and its job with it.";
 
-/// The routes of `convert_points` and `convert_file`.
+/// The routes of `convert_points` and `convert_file`, which ask for a missing ENU origin with
+/// states sealed by `states`.
 #[must_use]
 pub fn router(
 	service: &Arc<dyn LocationService>,
 	batches: &Batches,
+	states: &RequestStates,
 ) -> ToolRouter<LocationMcpServer> {
 	let files = Arc::clone(&batches.files);
 	ToolRouter::new()
@@ -49,15 +61,21 @@ pub fn router(
 			&CONVERT_POINTS,
 			service,
 			batches,
-			|arguments| ready(points_request(arguments).map(PreparedBatch::from)),
+			states,
+			|questioner, arguments| async move {
+				points_request(&questioner, arguments)
+					.await
+					.map(PreparedBatch::from)
+			},
 		))
 		.with_route(batch_route(
 			&CONVERT_FILE,
 			service,
 			batches,
-			move |arguments| {
+			states,
+			move |questioner, arguments| {
 				let files = Arc::clone(&files);
-				async move { file_request(files.as_ref(), arguments).await }
+				async move { file_request(files.as_ref(), &questioner, arguments).await }
 			},
 		))
 }
@@ -140,47 +158,49 @@ impl From<BatchConversionRequest> for PreparedBatch {
 	}
 }
 
-/// The job request of `convert_points`, once an ENU frame has its origin and every point has the
-/// members of `from`.
+/// The job request of `convert_points`, once every point has the members of `from` and an ENU
+/// frame has its origin, asked of the user through `questioner` when the call gives none.
 ///
 /// # Errors
-/// When `origin` is missing although a frame is ENU, when `points` is empty, or when a point lacks
-/// the members of `from` or has others.
-pub fn points_request(
+/// When `points` is empty, when a point lacks the members of `from` or has others, while the
+/// client is asked for the origin, or when no origin is given although a frame is ENU.
+pub async fn points_request(
+	questioner: &Questioner,
 	arguments: ConvertPointsArguments,
-) -> Result<BatchConversionRequest, ToolFailure> {
+) -> Result<BatchConversionRequest, Halt> {
 	let ConvertPointsArguments {
 		from,
 		to,
 		points,
 		origin,
 	} = arguments;
-	let origin = checked_origin(Some(from), to, origin)?;
 	if points.is_empty() {
-		return Err(ToolFailure::new("points: at least one point."));
+		return Err(ToolFailure::new("points: at least one point.").into());
 	}
 	let points = source_points(from, points)?;
+	let origin = resolve_origin(questioner, Some(from), to, origin.map(LlhPoint::from)).await?;
 	Ok(BatchConversionRequest { points, to, origin })
 }
 
-/// The job request of `convert_file`, with where each point sits in the file. The origin rule is
-/// checked before the file is read, against `from` when it is given, and once more against the
-/// frame the file declares.
+/// The job request of `convert_file`, with where each point sits in the file. A missing origin is
+/// asked of the user through `questioner` before the file is read when the call names `enu`, and
+/// right after parsing when only the frame the file declares is ENU.
 ///
 /// # Errors
-/// When `origin` is missing although a frame is ENU, when the file cannot be read as points, or
-/// when `from` is not the file's frame.
+/// While the client is asked for the origin, when no origin is given although a frame is ENU,
+/// when the file cannot be read as points, or when `from` is not the file's frame.
 pub async fn file_request(
 	files: &dyn FileAccess,
+	questioner: &Questioner,
 	arguments: ConvertFileArguments,
-) -> Result<PreparedBatch, ToolFailure> {
+) -> Result<PreparedBatch, Halt> {
 	let ConvertFileArguments {
 		path,
 		to,
 		from,
 		origin,
 	} = arguments;
-	checked_origin(from, to, origin)?;
+	let origin = resolve_origin(questioner, from, to, origin.map(LlhPoint::from)).await?;
 	let FilePoints { points, locations } = files
 		.read_points(&path)
 		.await
@@ -191,44 +211,57 @@ pub async fn file_request(
 	{
 		return Err(ToolFailure::new(format!(
 			"from: the file declares `{declared}`, not `{from}`."
-		)));
+		))
+		.into());
 	}
-	let origin = checked_origin(Some(declared), to, origin)?;
+	let origin = resolve_origin(questioner, Some(declared), to, origin).await?;
 	Ok(PreparedBatch {
 		request: BatchConversionRequest { points, to, origin },
 		locations: Some(locations),
 	})
 }
 
-/// The route of a batch tool whose `prepare` turns its arguments into the job request. A failure
-/// to read the arguments or to prepare the request answers with an `isError` result, and no job is
-/// created.
+/// The route of a batch tool whose `prepare` turns its arguments into the job request, asking the
+/// user through the call's questioner where it must. A failure to read the arguments or to prepare
+/// the request answers with an `isError` result and a question with an `input_required` one; in
+/// either case no job, and so no task, is created.
 fn batch_route<A, F, Fut>(
 	definition: &Definition,
 	service: &Arc<dyn LocationService>,
 	batches: &Batches,
+	states: &RequestStates,
 	prepare: F,
 ) -> ToolRoute<LocationMcpServer>
 where
 	A: DeserializeOwned + JsonSchema + Send + 'static,
-	F: Fn(A) -> Fut + Clone + Send + Sync + 'static,
-	Fut: Future<Output = Result<PreparedBatch, ToolFailure>> + Send + 'static,
+	F: Fn(Questioner, A) -> Fut + Clone + Send + Sync + 'static,
+	Fut: Future<Output = Result<PreparedBatch, Halt>> + Send + 'static,
 {
 	let tool = declare::<A, BatchOutput>(definition);
-	let (service, batches) = (Arc::clone(service), batches.clone());
+	let (service, batches, states, name) = (
+		Arc::clone(service),
+		batches.clone(),
+		states.clone(),
+		definition.name,
+	);
 	ToolRoute::new(
 		tool,
-		move |arguments: JsonObject, context: RequestContext<RoleServer>| {
+		move |arguments: JsonObject,
+		      context: RequestContext<RoleServer>,
+		      RequestState(state): RequestState,
+		      InputResponses(responses): InputResponses| {
 			let (service, batches, prepare) =
 				(Arc::clone(&service), batches.clone(), prepare.clone());
+			let call = Call::new(name, arguments.clone(), &context, state, responses);
+			let questioner = Questioner::new(&states, call);
 			async move {
 				let request = match decode(arguments) {
-					Ok(arguments) => prepare(arguments).await,
-					Err(failure) => Err(failure),
+					Ok(arguments) => prepare(questioner, arguments).await,
+					Err(failure) => Err(failure.into()),
 				};
 				match request {
 					Ok(batch) => run(service.as_ref(), &batches, &batch, &context).await,
-					Err(failure) => CallToolResult::from(failure).into(),
+					Err(halt) => halt.into(),
 				}
 			}
 		},
@@ -274,10 +307,7 @@ async fn run(
 /// rmcp implements the Tasks extension of 2026-07-28 only, so a client of an earlier revision
 /// never gets a task, whatever it declares.
 fn answers_with_task(context: &RequestContext<RoleServer>) -> bool {
-	let modern = context
-		.protocol_version()
-		.is_some_and(|version| version.as_str() >= ProtocolVersion::V_2026_07_28.as_str());
-	modern
+	is_modern(context.protocol_version().as_ref())
 		&& context
 			.client_capabilities()
 			.is_some_and(|capabilities| capabilities.supports_tasks())

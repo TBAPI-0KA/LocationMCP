@@ -26,8 +26,8 @@ use rmcp::model::{CacheScope, ResultType, Tool};
 use serde_json::{Value, json};
 
 use crate::support::{
-	ERAS, Era, call, connect, connect_client, connect_without_service, error_text, serve,
-	structured, within,
+	ERAS, Era, call, connect, connect_client, connect_without_service, error_text, request_states,
+	serve, structured, within,
 };
 
 /// The listing's order: by name.
@@ -313,7 +313,7 @@ async fn every_tool_answers_one_sentence_naming_no_address_while_the_service_is_
 	let hub: Arc<dyn SubscriptionHub> = Arc::new(InMemorySubscriptionHub::default());
 	for era in ERAS {
 		let io = serve(
-			LocationMcpServer::new("dev", &service, &hub, &batches),
+			LocationMcpServer::new("dev", &service, &hub, &batches, &request_states()),
 			64 * 1024,
 		);
 		let client = connect_client(io, era, era.client_config()).await;

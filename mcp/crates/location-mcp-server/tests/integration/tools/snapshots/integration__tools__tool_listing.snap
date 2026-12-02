@@ -1070,7 +1070,7 @@ expression: modern
   {
     "name": "delete_place",
     "title": "Delete place",
-    "description": "Deletes the place with `id`, as the place tools return it. Returns the place as it was before the deletion.",
+    "description": "Deletes the place with `id`, as the place tools return it, once the user confirms where the client can ask. Returns `deleted`, false when the user did not confirm, and `place`: the place as it was before the deletion, or as it is when it was not deleted.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1086,57 +1086,77 @@ expression: modern
       "type": "object"
     },
     "outputSchema": {
+      "$defs": {
+        "Place": {
+          "description": "A saved place, as the service holds it.",
+          "properties": {
+            "createdAt": {
+              "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "height": {
+              "format": "double",
+              "type": "number"
+            },
+            "id": {
+              "description": "A UUID, version 7.",
+              "type": "string"
+            },
+            "latitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "longitude": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "description": "Unique regardless of case.",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "latitude",
+            "longitude",
+            "height",
+            "tags",
+            "createdAt",
+            "updatedAt"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "createdAt": {
-          "description": "ISO 8601 UTC with milliseconds, as the service writes it.",
-          "type": "string"
+        "deleted": {
+          "description": "True when the place was deleted; false when the user did not confirm.",
+          "type": "boolean"
         },
-        "description": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "height": {
-          "format": "double",
-          "type": "number"
-        },
-        "id": {
-          "description": "A UUID, version 7.",
-          "type": "string"
-        },
-        "latitude": {
-          "format": "double",
-          "type": "number"
-        },
-        "longitude": {
-          "format": "double",
-          "type": "number"
-        },
-        "name": {
-          "description": "Unique regardless of case.",
-          "type": "string"
-        },
-        "tags": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "updatedAt": {
-          "type": "string"
+        "place": {
+          "$ref": "#/$defs/Place",
+          "description": "The place as it was before the deletion, or as it is when it was not deleted."
         }
       },
       "required": [
-        "id",
-        "name",
-        "latitude",
-        "longitude",
-        "height",
-        "tags",
-        "createdAt",
-        "updatedAt"
+        "deleted",
+        "place"
       ],
       "type": "object"
     },

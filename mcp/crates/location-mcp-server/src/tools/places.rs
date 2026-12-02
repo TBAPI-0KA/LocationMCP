@@ -8,22 +8,33 @@ use location_client::{
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use schemars::JsonSchema;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use super::{
-	Definition, Effect, LinkedPlaces,
+	Definition, Effect, Halt, LinkedPlaces, asking_route,
 	errors::{Subject, ToolFailure},
-	linked_route, route,
+	linked_route,
 };
-use crate::LocationMcpServer;
+use crate::{
+	LocationMcpServer,
+	elicitation::{
+		forms,
+		questioner::{Asked, Questioner},
+		state::RequestStates,
+	},
+};
 
 /// The page size when a call names none, as in the service.
 const DEFAULT_LIMIT: u32 = 50;
 
 /// The routes of `list_places`, `find_nearby_places`, `create_place`, `update_place` and
-/// `delete_place`.
+/// `delete_place`; `delete_place` asks for confirmation, with states sealed by `states`.
 #[must_use]
-pub fn router(service: &Arc<dyn LocationService>) -> ToolRouter<LocationMcpServer> {
+pub fn router(
+	service: &Arc<dyn LocationService>,
+	states: &RequestStates,
+) -> ToolRouter<LocationMcpServer> {
 	ToolRouter::new()
 		.with_route(linked_route(&LIST_PLACES, service, list_places))
 		.with_route(linked_route(
@@ -33,8 +44,8 @@ pub fn router(service: &Arc<dyn LocationService>) -> ToolRouter<LocationMcpServe
 		))
 		.with_route(linked_route(&CREATE_PLACE, service, create_place))
 		.with_route(linked_route(&UPDATE_PLACE, service, update_place))
-		// The place is gone, so its result links nothing.
-		.with_route(route(&DELETE_PLACE, service, delete_place))
+		// The place is gone once deleted, so its result links nothing.
+		.with_route(asking_route(&DELETE_PLACE, service, states, delete_place))
 }
 
 const LIST_PLACES: Definition = Definition {
@@ -80,8 +91,9 @@ const UPDATE_PLACE: Definition = Definition {
 const DELETE_PLACE: Definition = Definition {
 	name: "delete_place",
 	title: "Delete place",
-	description: "Deletes the place with `id`, as the place tools return it. Returns the place as it \
-		was before the deletion.",
+	description: "Deletes the place with `id`, as the place tools return it, once the user confirms \
+		where the client can ask. Returns `deleted`, false when the user did not confirm, and \
+		`place`: the place as it was before the deletion, or as it is when it was not deleted.",
 	effect: Effect::Changes,
 };
 
@@ -179,6 +191,15 @@ pub struct UpdatePlaceArguments {
 pub struct DeletePlaceArguments {
 	/// The id of the place to delete.
 	id: String,
+}
+
+/// The output of `delete_place`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct DeletePlaceOutput {
+	/// True when the place was deleted; false when the user did not confirm.
+	pub deleted: bool,
+	/// The place as it was before the deletion, or as it is when it was not deleted.
+	pub place: Place,
 }
 
 fn default_limit() -> u32 {
@@ -289,15 +310,19 @@ pub async fn update_place(
 	})
 }
 
-/// `delete_place`: the place as it was. The service's deletion answers nothing, so the place is
-/// read first.
+/// `delete_place`: whether the place was deleted, and the place. It is read first, since the
+/// service's deletion answers nothing: an unknown id is named without a question, and the
+/// question names the place. The user confirms through `questioner`; a client that cannot be
+/// asked deletes without a question, the host's tool approval and the destructive annotation
+/// standing in.
 ///
 /// # Errors
-/// When no place has the id or the service fails.
+/// When no place has the id, while the client is asked, or when the service fails.
 pub async fn delete_place(
 	service: Arc<dyn LocationService>,
+	questioner: Questioner,
 	arguments: DeletePlaceArguments,
-) -> Result<Place, ToolFailure> {
+) -> Result<DeletePlaceOutput, Halt> {
 	let id = arguments.id.as_str();
 	let fail = |error| {
 		let subject = Subject {
@@ -307,8 +332,24 @@ pub async fn delete_place(
 		ToolFailure::service(&error, subject)
 	};
 	let place = service.get_place(id).await.map_err(fail)?;
-	service.delete_place(id).await.map_err(fail)?;
-	Ok(place)
+	let confirmed = match questioner.ask(forms::deletion(&place)).await {
+		Asked::Accepted(content) => confirms(content),
+		Asked::Declined | Asked::Canceled => false,
+		Asked::Unsupported => true,
+		Asked::InputRequired(result) => return Err(Halt::Question(result)),
+	};
+	if confirmed {
+		service.delete_place(id).await.map_err(fail)?;
+	}
+	Ok(DeletePlaceOutput {
+		deleted: confirmed,
+		place,
+	})
+}
+
+/// Whether an accepted deletion form says `confirm` true.
+fn confirms(content: Option<Value>) -> bool {
+	content.is_some_and(|content| content["confirm"] == Value::Bool(true))
 }
 
 /// `create_place` and `update_place` link the place they return.

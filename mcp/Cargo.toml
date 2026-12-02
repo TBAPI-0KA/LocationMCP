@@ -11,6 +11,7 @@ publish = false
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = "0.8.9"
+base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 csv = "1.4.0"
@@ -18,6 +19,7 @@ dunce = "1.0.5"
 eventsource-stream = "0.2.3"
 futures = "0.3.34"
 geojson = { version = "1.0.0", default-features = false }
+getrandom = "0.4.3"
 http = "1.5.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.0", features = ["http1", "server"] }
@@ -28,11 +30,12 @@ location-client = { path = "crates/location-client" }
 location-mcp-server = { path = "crates/location-mcp-server" }
 mockall = "0.15.0"
 reqwest = { version = "0.13.5", default-features = false }
-rmcp = { version = "3.12.0", default-features = false, features = ["base64", "macros", "server", "transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "3.12.0", default-features = false, features = ["base64", "elicitation", "macros", "request-state", "server", "transport-io", "transport-streamable-http-server"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_path_to_error = "0.1.20"
+sha2 = "0.11.3"
 tempfile = "3.20.0"
 thiserror = "2.0.17"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "io-std", "io-util", "time"] }

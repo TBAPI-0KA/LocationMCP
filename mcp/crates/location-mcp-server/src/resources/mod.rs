@@ -213,24 +213,30 @@ pub fn unknown_id_error(error: &ServiceError, unknown: impl FnOnce() -> ErrorDat
 }
 
 fn place_description(place: &Place) -> String {
-	place.description.clone().unwrap_or_else(|| {
-		let north_south = if place.latitude < 0.0 {
-			"south"
-		} else {
-			"north"
-		};
-		let east_west = if place.longitude < 0.0 {
-			"west"
-		} else {
-			"east"
-		};
-		format!(
-			"{} degrees {north_south}, {} degrees {east_west}, {} m height",
-			place.latitude.abs(),
-			place.longitude.abs(),
-			place.height
-		)
-	})
+	place
+		.description
+		.clone()
+		.unwrap_or_else(|| place_coordinates(place))
+}
+
+/// The coordinates of a place in words: "48.8584 degrees north, 2.2945 degrees east, 0 m height".
+pub(crate) fn place_coordinates(place: &Place) -> String {
+	let north_south = if place.latitude < 0.0 {
+		"south"
+	} else {
+		"north"
+	};
+	let east_west = if place.longitude < 0.0 {
+		"west"
+	} else {
+		"east"
+	};
+	format!(
+		"{} degrees {north_south}, {} degrees {east_west}, {} m height",
+		place.latitude.abs(),
+		place.longitude.abs(),
+		place.height
+	)
 }
 
 /// The service's JSON of a DTO it answered; plain data always serializes.

@@ -20,7 +20,7 @@
 
 ## 6. Commit "Add elicitation" — archives `add-elicitation`
 
-- [ ] 6.1 Implement `add-elicitation` and archive it
+- [x] 6.1 Implement `add-elicitation` and archive it
 
 ## 7. Commit "Add legacy sampling, roots and logging" — archives `add-legacy-features` and this change
 

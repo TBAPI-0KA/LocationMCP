@@ -9,11 +9,20 @@ use location_client::{
 	service::MockLocationService,
 };
 use location_mcp_server::tools::{
-	LinkedPlaces,
-	places::{create_place, delete_place, find_nearby_places, list_places, update_place},
+	Halt, LinkedPlaces,
+	places::{
+		DeletePlaceOutput, create_place, delete_place, find_nearby_places, list_places,
+		update_place,
+	},
 };
+use rmcp::model::{ElicitResult, ElicitationAction, InputRequest};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+use super::failure;
+use crate::elicitation::{
+	accepted, answering, canceled, declined, first_round, not_to_be_asked, without_elicitation,
+};
 
 const ID: &str = "0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90";
 
@@ -227,34 +236,130 @@ async fn an_update_names_an_unknown_id_and_a_taken_name() {
 	}
 }
 
-#[tokio::test]
-async fn a_deletion_answers_the_place_as_it_was() {
+/// A service that holds the Eiffel Tower, read once; it expects no deletion unless `deletes`.
+fn holding_the_tower(deletes: bool) -> Arc<MockLocationService> {
 	let mut service = MockLocationService::new();
 	service
 		.expect_get_place()
 		.withf(|id| id == ID)
 		.times(1)
 		.returning(|_| Ok(eiffel_tower()));
-	service
-		.expect_delete_place()
-		.withf(|id| id == ID)
-		.times(1)
-		.returning(|_| Ok(()));
-	let result = delete_place(Arc::new(service), arguments(json!({ "id": ID }))).await;
-	assert_eq!(result, Ok(eiffel_tower()));
+	if deletes {
+		service
+			.expect_delete_place()
+			.withf(|id| id == ID)
+			.times(1)
+			.returning(|_| Ok(()));
+	}
+	Arc::new(service)
 }
 
 #[tokio::test]
-async fn a_deletion_of_an_unknown_id_names_it_and_deletes_nothing() {
+async fn a_confirmed_deletion_answers_the_place_as_it_was() {
+	let result = delete_place(
+		holding_the_tower(true),
+		answering(accepted(json!({ "confirm": true }))),
+		arguments(json!({ "id": ID })),
+	)
+	.await;
+	assert_eq!(
+		result.expect("a deletion"),
+		DeletePlaceOutput {
+			deleted: true,
+			place: eiffel_tower(),
+		}
+	);
+}
+
+#[tokio::test]
+async fn a_deletion_the_user_does_not_confirm_deletes_nothing_and_is_no_error() {
+	let answers = [
+		declined(),
+		canceled(),
+		accepted(json!({ "confirm": false })),
+		accepted(json!({})),
+		ElicitResult::new(ElicitationAction::Accept),
+	];
+	for answer in answers {
+		let result = delete_place(
+			holding_the_tower(false),
+			answering(answer.clone()),
+			arguments(json!({ "id": ID })),
+		)
+		.await;
+		assert_eq!(
+			result.expect("an answer"),
+			DeletePlaceOutput {
+				deleted: false,
+				place: eiffel_tower(),
+			},
+			"{answer:?}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_client_that_cannot_be_asked_deletes_without_a_question() {
+	let result = delete_place(
+		holding_the_tower(true),
+		without_elicitation(),
+		arguments(json!({ "id": ID })),
+	)
+	.await;
+	assert_eq!(
+		result.expect("a deletion"),
+		DeletePlaceOutput {
+			deleted: true,
+			place: eiffel_tower(),
+		}
+	);
+}
+
+#[tokio::test]
+async fn a_modern_client_is_asked_to_confirm_with_the_place_named_before_anything_is_deleted() {
+	let halt = delete_place(
+		holding_the_tower(false),
+		first_round(),
+		arguments(json!({ "id": ID })),
+	)
+	.await
+	.expect_err("a question");
+	let Halt::Question(result) = halt else {
+		panic!("a question: {halt:?}");
+	};
+	let requests = result.input_requests.expect("input requests");
+	let Some(InputRequest::Elicitation(request)) = requests.get("confirm") else {
+		panic!("the confirmation: {requests:?}");
+	};
+	let request = serde_json::to_value(&request.params).expect("a request");
+	assert!(
+		request["message"]
+			.as_str()
+			.is_some_and(|message| message.contains("`Eiffel Tower`")),
+		"{request}"
+	);
+	assert_eq!(
+		request["requestedSchema"]["properties"]["confirm"]["type"],
+		"boolean"
+	);
+}
+
+#[tokio::test]
+async fn a_deletion_of_an_unknown_id_names_it_without_a_question_and_deletes_nothing() {
 	// No deletion is expected: the place is read first, and the read fails.
 	let mut service = MockLocationService::new();
 	service
 		.expect_get_place()
 		.times(1)
 		.returning(|_| Err(problem(ABOUT_BLANK, 404)));
-	let failure = delete_place(Arc::new(service), arguments(json!({ "id": ID })))
-		.await
-		.expect_err("an unknown id");
+	let failure = failure(
+		delete_place(
+			Arc::new(service),
+			not_to_be_asked(),
+			arguments(json!({ "id": ID })),
+		)
+		.await,
+	);
 	assert_eq!(failure.text(), format!("No place with id `{ID}`."));
 }
 
@@ -269,9 +374,14 @@ async fn a_deletion_that_loses_a_race_names_the_id() {
 		.expect_delete_place()
 		.times(1)
 		.returning(|_| Err(problem(ABOUT_BLANK, 404)));
-	let failure = delete_place(Arc::new(service), arguments(json!({ "id": ID })))
-		.await
-		.expect_err("deleted in between");
+	let failure = failure(
+		delete_place(
+			Arc::new(service),
+			without_elicitation(),
+			arguments(json!({ "id": ID })),
+		)
+		.await,
+	);
 	assert_eq!(failure.text(), format!("No place with id `{ID}`."));
 }
 
