@@ -40,9 +40,9 @@ pub const BROADCAST_CAPACITY: usize = 1024;
 pub enum FeedSignal {
 	/// An event of the service, in the order of the stream.
 	Event(ServiceEvent),
-	/// What the subscriber holds may be stale, and it refetches: the service sent `reset`, the
-	/// follower could not resume after a lost connection, an event could not be decoded, or the
-	/// subscriber fell behind the feed's buffer.
+	/// What the subscriber holds may be stale, and it refetches: the service sent `reset`, an event
+	/// could not be decoded, the subscriber fell behind the feed's buffer, or the follower
+	/// connected without an event id to resume after, as it does the first time.
 	Reset,
 	/// The follower opened the stream.
 	Connected,
@@ -118,7 +118,6 @@ impl EventFollower {
 			connector,
 			signals,
 			last_event_id: None,
-			connected_before: false,
 		};
 		tokio::spawn(task.run(shutdown));
 		Self { template }
@@ -136,7 +135,6 @@ struct FollowerTask {
 	connector: Arc<dyn EventConnector>,
 	signals: broadcast::Sender<FeedSignal>,
 	last_event_id: Option<u64>,
-	connected_before: bool,
 }
 
 /// Why a connection ended before its stream did.
@@ -177,12 +175,11 @@ impl FollowerTask {
 	async fn follow(&mut self, chunks: ByteStream, shutdown: &CancellationToken) -> bool {
 		tracing::info!(last_event_id = ?self.last_event_id, "following the event stream");
 		self.send(FeedSignal::Connected);
-		// Without an id the service starts with live events, so whatever happened during the
-		// drop is lost.
-		if self.connected_before && self.last_event_id.is_none() {
+		// Without an id the service starts with live events, so whatever happened before, during a
+		// drop or before the first connection, is lost.
+		if self.last_event_id.is_none() {
 			self.send(FeedSignal::Reset);
 		}
-		self.connected_before = true;
 		let delivered = AtomicBool::new(false);
 		{
 			// The parser does not surface comments, so data is noticed on the raw chunks.

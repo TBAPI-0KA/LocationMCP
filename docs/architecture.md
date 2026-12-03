@@ -110,12 +110,12 @@ The service's `EventBus` numbers every change to a place or a job and publishes 
 
 The server follows that stream once per process, whatever the number of clients:
 
-- `EventFollower` opens the stream through `EventConnector`, reconnects with the last id it received (500 ms backoff, doubling up to 30 s), counts a connection that delivers nothing for 45 s as lost, and fans out `FeedSignal`s (`Event`, `Reset`, `Connected`, `Disconnected`) over a broadcast channel of 1024. A subscriber that falls behind gets one `Reset` in place of what it lost.
+- `EventFollower` opens the stream through `EventConnector`, reconnects with the last id it received (500 ms backoff, doubling up to 30 s), counts a connection that delivers nothing for 45 s as lost, and fans out `FeedSignal`s (`Event`, `Reset`, `Connected`, `Disconnected`) over a broadcast channel of 1024. A connection without an id, the first one included, carries only live events, so the follower signals `Reset` right after its `Connected`. A subscriber that falls behind gets one `Reset` in place of what it lost.
 - `EventRelay` is the one subscriber that turns signals into notifications through `SubscriptionHub`. A place update or deletion updates `location://places/{id}`, a creation or deletion changes the resource list, a job event updates `location://jobs/{id}`, and a completed job also `location://jobs/{id}/result`. A `Reset` changes the list and updates every URI anyone follows, since whatever a client holds may be stale.
 - The hub holds every listener of both eras, the `subscriptions/listen` streams of 2026-07-28 clients and the sessions of earlier ones, behind `NotificationTarget`. It queues a notification for each recipient, so one slow client does not hold up the others, and bounds each delivery with a 5 s timeout (`DELIVERY_TIMEOUT`). A listener that fails or is late is dropped, and its stream ends so that the client listens again.
 - `FeedJobWatcher`, the batch call's follower, is the other subscriber.
 
-A reconnect that cannot resume costs notifications, never correctness: a client that missed some reads the resource again.
+A connection that cannot resume, the first one included, costs notifications, never correctness: a client that missed some reads the resource again. A listener registered before the first connection therefore misses no change, and gets the reset's notifications once that connection opens, whether anything changed or not.
 
 ## A batch job, from submission to the last progress notification
 

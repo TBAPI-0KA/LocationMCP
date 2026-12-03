@@ -17,13 +17,11 @@ async fn scenario(host: &Host) {
 		);
 	}
 	// Other tests change the list too, so the change is not told apart from theirs.
-	let mut created = None;
-	host.until_printed(
-		async || created = Some(host.create_place("changes", 41.8902, 12.4922).await),
-		|line| line == RESOURCE_LIST_CHANGED,
-	)
-	.await;
-	let place = created.expect("a created place");
+	let mark = host.terminal.mark();
+	let place = host.create_place("changes", 41.8902, 12.4922).await;
+	host.terminal
+		.expect_line(mark, "notification", |line| line == RESOURCE_LIST_CHANGED)
+		.await;
 
 	let uri = place.uri();
 	let subscribed = host.run(&format!("subscribe {uri}")).await.succeeded();
@@ -32,20 +30,16 @@ async fn scenario(host: &Host) {
 		"{}",
 		subscribed.text()
 	);
-	let mut updates = 0;
 	let changed = format!("changed: {uri}");
-	host.until_printed(
-		async || {
-			updates += 1;
-			let description = format!("{} update {updates}", place.name);
-			host.call(
-				"update_place",
-				&json!({ "id": place.id, "description": description }),
-			)
-			.await
-			.succeeded();
-		},
-		|line| line == changed,
+	let mark = host.terminal.mark();
+	let description = format!("{} updated", place.name);
+	host.call(
+		"update_place",
+		&json!({ "id": place.id, "description": description }),
 	)
-	.await;
+	.await
+	.succeeded();
+	host.terminal
+		.expect_line(mark, "notification", |line| line == changed)
+		.await;
 }

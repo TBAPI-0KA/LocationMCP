@@ -241,3 +241,8 @@ The server SHALL derive notifications from the service's events: a created place
 
 - **WHEN** the event feed signals a reset
 - **THEN** clients receive a list change and an update for each URI they subscribed to
+
+#### Scenario: Update before the feed connects
+
+- **WHEN** a client subscribes to a place's URI before the event feed first connects, and the place is updated meanwhile
+- **THEN** the client receives an update for that URI once the feed connects

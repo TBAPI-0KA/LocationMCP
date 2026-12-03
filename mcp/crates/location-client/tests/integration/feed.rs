@@ -36,12 +36,15 @@ fn http_connector() -> HttpEventConnector {
 	HttpEventConnector::new(&service_url()).expect("connector")
 }
 
-/// A follower's subscription once it is connected; the follower stops when the token drops.
+/// A follower's subscription once it is connected, past the `Reset` of its first connection; the
+/// follower stops when the token drops.
 async fn connected(connector: Arc<dyn EventConnector>) -> (FeedSubscription, CancellationToken) {
 	let shutdown = CancellationToken::new();
 	let mut subscription = EventFollower::spawn(connector, shutdown.clone()).subscribe();
 	let first = within("connected", subscription.recv()).await;
 	assert_eq!(first, Some(FeedSignal::Connected));
+	let second = within("the first connection's reset", subscription.recv()).await;
+	assert_eq!(second, Some(FeedSignal::Reset));
 	(subscription, shutdown)
 }
 
