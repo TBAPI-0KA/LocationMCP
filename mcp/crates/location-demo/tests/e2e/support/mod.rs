@@ -279,7 +279,9 @@ impl Host {
 				.expect_line(mark, "notification", matches)
 				.await;
 		}
-		// A fresh stdio server's event feed connects in the background and misses what comes first.
+		// Until a fresh stdio server's event feed first connects, a call that waits for its job
+		// reads the job once per poll interval, and a short batch can end before any read finds
+		// progress to report.
 		within("a notification over stdio", async {
 			loop {
 				let mark = self.terminal.mark();

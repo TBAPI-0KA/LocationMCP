@@ -114,6 +114,7 @@ async fn delivers_typed_events_in_stream_order_once_connected() {
 	let (connector, _attempts) = connector(vec![Ok(lingering(&chunks))]);
 	let (mut subscription, _shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, place_created(1));
 	let FeedSignal::Event(event) = next(&mut subscription).await else {
 		panic!("expected an event");
@@ -133,6 +134,7 @@ async fn reconnects_with_the_id_of_the_last_event() {
 	]);
 	let (mut subscription, _shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, place_created(7));
 	assert_eq!(next(&mut subscription).await, FeedSignal::Disconnected);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
@@ -190,6 +192,7 @@ async fn a_silent_connection_counts_as_lost_after_the_stall_timeout() {
 	let (mut subscription, _shutdown) = follow(connector);
 	let start = next_attempt(&mut attempts).await.at;
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, place_created(3));
 	assert_eq!(next(&mut subscription).await, FeedSignal::Disconnected);
 	assert_eq!(Instant::now() - start, STALL_TIMEOUT);
@@ -208,6 +211,7 @@ async fn heartbeats_every_fifteen_seconds_keep_the_connection() {
 	let (connector, mut attempts) = connector(vec![Ok(heartbeats.boxed())]);
 	let (mut subscription, _shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	tokio::time::sleep(Duration::from_secs(600)).await;
 	assert!(is_idle(&mut subscription).await);
 	next_attempt(&mut attempts).await;
@@ -222,11 +226,22 @@ async fn a_reset_from_the_service_is_passed_on_and_resumed_from() {
 	]);
 	let (mut subscription, _shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	// The first connection's, then the service's.
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Disconnected);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
 	next_attempt(&mut attempts).await;
 	assert_eq!(next_attempt(&mut attempts).await.last_event_id, Some(9));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_connection_signals_connected_then_reset() {
+	let (connector, _attempts) = connector(vec![Ok(lingering(&[]))]);
+	let (mut subscription, _shutdown) = follow(connector);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
+	assert!(is_idle(&mut subscription).await);
 }
 
 #[tokio::test(start_paused = true)]
@@ -237,6 +252,7 @@ async fn a_reconnect_without_an_event_id_signals_reset() {
 	]);
 	let (mut subscription, _shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Disconnected);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
@@ -257,6 +273,7 @@ async fn undecodable_events_signal_reset_and_unknown_types_are_skipped() {
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	assert_eq!(next(&mut subscription).await, place_created(6));
 }
 
@@ -269,6 +286,7 @@ async fn a_lagging_subscriber_gets_reset_and_the_others_every_signal() {
 	let mut reader = feed.subscribe();
 	let mut sleeper = feed.subscribe();
 	assert_eq!(next(&mut reader).await, FeedSignal::Connected);
+	assert_eq!(next(&mut reader).await, FeedSignal::Reset);
 	let count = u64::try_from(BROADCAST_CAPACITY).unwrap() + 100;
 	for id in 1..=count {
 		let chunk = Bytes::from(sse(id, "place.created", PLACE));
@@ -292,6 +310,7 @@ async fn several_subscribers_share_one_connection() {
 	let mut subscriptions = [feed.subscribe(), feed.subscribe(), feed.subscribe()];
 	for subscription in &mut subscriptions {
 		assert_eq!(next(subscription).await, FeedSignal::Connected);
+		assert_eq!(next(subscription).await, FeedSignal::Reset);
 		assert_eq!(next(subscription).await, place_created(1));
 	}
 	next_attempt(&mut attempts).await;
@@ -303,6 +322,7 @@ async fn shutdown_ends_the_subscriptions() {
 	let (connector, _attempts) = connector(vec![Ok(lingering(&[]))]);
 	let (mut subscription, shutdown) = follow(connector);
 	assert_eq!(next(&mut subscription).await, FeedSignal::Connected);
+	assert_eq!(next(&mut subscription).await, FeedSignal::Reset);
 	shutdown.cancel();
 	assert_eq!(next(&mut subscription).await, FeedSignal::Disconnected);
 	let end = tokio::time::timeout(DEADLINE, subscription.recv())
