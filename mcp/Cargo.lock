@@ -949,6 +949,7 @@ dependencies = [
  "async-trait",
  "clap",
  "dunce",
+ "futures",
  "location-demo",
  "mockall",
  "rmcp",
@@ -958,6 +959,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "toml",
  "url",
 ]

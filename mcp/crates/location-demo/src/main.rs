@@ -5,6 +5,7 @@ use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser;
 use location_demo::{
+	cancellation::Cancellation,
 	cli::Cli,
 	client::DemoClient,
 	commands,
@@ -30,6 +31,8 @@ fn main() -> ExitCode {
 	match result {
 		Ok(Outcome::Succeeded) => ExitCode::SUCCESS,
 		Ok(Outcome::Failed) => ExitCode::FAILURE,
+		// The status of a shell's command interrupted with Ctrl+C.
+		Ok(Outcome::Cancelled) => ExitCode::from(130),
 		Err(error) => {
 			eprintln!("error: {error}");
 			ExitCode::FAILURE
@@ -81,7 +84,12 @@ async fn run(cli: Cli) -> Result<Outcome, String> {
 		Outcome::Succeeded
 	} else {
 		match commands::parse_words(&cli.command) {
-			Ok(command) => session.run(&command).await,
+			Ok(command) => {
+				let cancellation = Cancellation::new();
+				cancellation
+					.on_ctrl_c(session.run_once(&command, &cancellation))
+					.await
+			}
 			Err(error) => {
 				terminal.print(&error.to_string());
 				Outcome::Failed

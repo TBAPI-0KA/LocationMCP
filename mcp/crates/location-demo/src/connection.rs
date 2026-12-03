@@ -1,6 +1,6 @@
 //! The requests the host sends, and the rmcp connection that carries them.
 
-// rmcp marks logging deprecated; `logging/setLevel` is sent on 2025-11-25 only.
+// rmcp marks logging and `resources/subscribe` deprecated; both are sent on 2025-11-25 only.
 #![allow(deprecated)]
 
 use std::{
@@ -17,13 +17,16 @@ use std::{
 
 use async_trait::async_trait;
 use clap::ValueEnum;
+use futures::{StreamExt, stream::BoxStream};
 use rmcp::{
 	ClientLifecycleMode, ClientServiceExt, Peer, RoleClient, ServiceError,
 	model::{
-		ArgumentInfo, CallToolRequestParams, CallToolResponse, CompleteRequestParams,
-		CompletionInfo, GetPromptRequestParams, GetPromptResult, JsonObject, LoggingLevel, Prompt,
-		ReadResourceRequestParams, ReadResourceResult, Reference, Resource, ResourceTemplate,
-		ServerPeerInfo, SetLevelRequestParams, Tool,
+		ArgumentInfo, CallToolRequestParams, CallToolResponse, CancelTaskParams,
+		CompleteRequestParams, CompletionInfo, GetPromptRequestParams, GetPromptResult,
+		GetTaskParams, GetTaskResult, JsonObject, LoggingLevel, Prompt, ReadResourceRequestParams,
+		ReadResourceResult, Reference, Resource, ResourceTemplate, ServerNotification,
+		ServerPeerInfo, SetLevelRequestParams, SubscribeRequestParams, SubscriptionFilter, Tool,
+		UnsubscribeRequestParams,
 	},
 	service::RunningService,
 	transport::{StreamableHttpClientTransport, TokioChildProcess},
@@ -45,6 +48,10 @@ pub const KEPT_LINES: usize = 20;
 
 /// How long a stdio server that failed to connect gets to end its standard error.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// The Windows process creation flag that starts a process group, in which Ctrl+C is ignored.
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// The requests the host sends to the server.
 #[cfg_attr(feature = "mocks", mockall::automock)]
@@ -94,6 +101,30 @@ pub trait Connection: Send + Sync {
 
 	/// `logging/setLevel`, which 2026-07-28 deprecates.
 	async fn set_level(&self, level: LoggingLevel) -> Result<(), ServiceError>;
+
+	/// `tasks/get`.
+	async fn get_task(&self, task_id: &str) -> Result<GetTaskResult, ServiceError>;
+
+	/// `tasks/cancel`.
+	async fn cancel_task(&self, task_id: &str) -> Result<(), ServiceError>;
+
+	/// `subscriptions/listen` with `filter`, once the server has acknowledged it.
+	async fn listen(&self, filter: SubscriptionFilter) -> Result<Listening, ServiceError>;
+
+	/// `resources/subscribe`, which 2026-07-28 replaces with `subscriptions/listen`.
+	async fn subscribe(&self, uri: &str) -> Result<(), ServiceError>;
+
+	/// `resources/unsubscribe`, which 2026-07-28 replaces with `subscriptions/listen`.
+	async fn unsubscribe(&self, uri: &str) -> Result<(), ServiceError>;
+}
+
+/// A `subscriptions/listen` stream the server has acknowledged. Dropping it cancels it.
+pub struct Listening {
+	/// What the server follows of the filter asked for.
+	pub acknowledged: SubscriptionFilter,
+	/// The notifications of the stream, until it ends: when the server ends it, when the
+	/// connection closes, or when the stream fails.
+	pub notifications: BoxStream<'static, ServerNotification>,
 }
 
 /// How the host reaches the server.
@@ -182,6 +213,12 @@ impl RmcpConnection {
 					.arg(config)
 					.args(["serve", "--transport", "stdio"])
 					.current_dir(working_directory);
+				// Ctrl+C cancels the host's command; in the host's process group it would also
+				// reach the server, which stops on it.
+				#[cfg(unix)]
+				command.process_group(0);
+				#[cfg(windows)]
+				command.creation_flags(CREATE_NEW_PROCESS_GROUP);
 				let (process, stderr) = TokioChildProcess::builder(command)
 					.stderr(Stdio::piped())
 					.spawn()
@@ -314,6 +351,40 @@ impl Connection for RmcpConnection {
 
 	async fn set_level(&self, level: LoggingLevel) -> Result<(), ServiceError> {
 		self.peer.set_level(SetLevelRequestParams::new(level)).await
+	}
+
+	async fn get_task(&self, task_id: &str) -> Result<GetTaskResult, ServiceError> {
+		self.peer.get_task(GetTaskParams::new(task_id)).await
+	}
+
+	async fn cancel_task(&self, task_id: &str) -> Result<(), ServiceError> {
+		self.peer.cancel_task(CancelTaskParams::new(task_id)).await
+	}
+
+	async fn listen(&self, filter: SubscriptionFilter) -> Result<Listening, ServiceError> {
+		let subscription = self.peer.listen(filter).await?;
+		let acknowledged = subscription.acknowledged().clone();
+		// A failed stream ends like any other: the subscription cancels itself on the error.
+		let notifications = futures::stream::unfold(subscription, |mut subscription| async move {
+			match subscription.next().await {
+				Ok(Some(notification)) => Some((notification, subscription)),
+				Ok(None) | Err(_) => None,
+			}
+		});
+		Ok(Listening {
+			acknowledged,
+			notifications: notifications.boxed(),
+		})
+	}
+
+	async fn subscribe(&self, uri: &str) -> Result<(), ServiceError> {
+		self.peer.subscribe(SubscribeRequestParams::new(uri)).await
+	}
+
+	async fn unsubscribe(&self, uri: &str) -> Result<(), ServiceError> {
+		self.peer
+			.unsubscribe(UnsubscribeRequestParams::new(uri))
+			.await
 	}
 }
 

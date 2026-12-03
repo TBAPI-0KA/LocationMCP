@@ -5,9 +5,11 @@
 //! 2025-11-25, with [`client::DemoClient`] answering what the server asks. [`questions::User`]
 //! answers forms and sampling requests, and [`terminal::Terminal`] reads lines and prints.
 //! [`session::Session`] runs one parsed [`commands::Command`] over them, for the one command of
-//! the command line and for each line of [`repl`]. With the `mocks` feature, mockall derives a
-//! mock of each trait.
+//! the command line and for each line of [`repl`], until a [`cancellation::Cancellation`] that
+//! Ctrl+C triggers; it follows tasks, and keeps the [`subscriptions::Subscriptions`]. With the
+//! `mocks` feature, mockall derives a mock of each trait.
 
+pub mod cancellation;
 pub mod cli;
 pub mod client;
 pub mod commands;
@@ -17,4 +19,5 @@ pub mod questions;
 pub mod render;
 pub mod repl;
 pub mod session;
+pub mod subscriptions;
 pub mod terminal;

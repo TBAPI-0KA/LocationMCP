@@ -188,6 +188,24 @@ fn level_takes_a_level() {
 }
 
 #[test]
+fn subscribe_and_unsubscribe_take_one_uri() {
+	assert_eq!(
+		parsed("subscribe location://places/p1"),
+		Command::Subscribe {
+			uri: "location://places/p1".to_owned()
+		}
+	);
+	assert_eq!(
+		parsed("unsubscribe location://places/p1"),
+		Command::Unsubscribe {
+			uri: "location://places/p1".to_owned()
+		}
+	);
+	assert!(refused("subscribe").contains("subscribe <uri>"));
+	assert!(refused("unsubscribe a b").contains("unsubscribe <uri>"));
+}
+
+#[test]
 fn an_unknown_command_points_to_help() {
 	let message = refused("convert samples/capitals.csv");
 	assert!(message.contains("Unknown command `convert`"), "{message}");

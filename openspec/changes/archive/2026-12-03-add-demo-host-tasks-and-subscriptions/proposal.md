@@ -15,4 +15,4 @@ The second half of the demo host covers what goes on after a request. On 2026-07
 ## Impact
 
 - `demo-host` gains requirements for tasks, cancellation and subscriptions, and its declared capabilities gain the Tasks extension.
-- No new dependency. The server and the service do not change.
+- No new dependency: `futures` and `tokio-util`, already in the workspace, join the demo host's crate. The server and the service do not change.

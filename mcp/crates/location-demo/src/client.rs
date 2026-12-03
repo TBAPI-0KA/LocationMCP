@@ -17,8 +17,8 @@ use rmcp::{
 		ClientCapabilities, ClientConfig, CreateMessageRequestParams, CreateMessageResult,
 		ElicitRequestParams, ElicitResult, ElicitationCapability, ErrorCode,
 		FormElicitationCapability, Implementation, ListRootsResult,
-		LoggingMessageNotificationParam, ProgressNotificationParam, ProtocolVersion, Root,
-		SamplingMessage,
+		LoggingMessageNotificationParam, ProgressNotificationParam, ProtocolVersion,
+		ResourceUpdatedNotificationParam, Root, SamplingMessage,
 	},
 	service::{MaybeSendFuture, NotificationContext, RequestContext},
 };
@@ -55,8 +55,8 @@ impl Era {
 }
 
 /// The rmcp client handler of the host. It declares the capabilities of its era, has `User`
-/// answer forms and sampling requests, answers `roots/list` with its roots, and prints progress
-/// and log messages through `Terminal`.
+/// answer forms and sampling requests, answers `roots/list` with its roots, and prints progress,
+/// log messages and the resource changes of 2025-11-25 through `Terminal`.
 #[derive(Clone)]
 pub struct DemoClient {
 	era: Era,
@@ -106,6 +106,7 @@ impl ClientHandler for DemoClient {
 		let capabilities = match self.era {
 			Era::Modern => ClientCapabilities::builder()
 				.enable_elicitation_with(elicitation)
+				.enable_tasks()
 				.build(),
 			// The roots are fixed for the session, so `listChanged` is not declared.
 			Era::Legacy => ClientCapabilities::builder()
@@ -169,5 +170,19 @@ impl ClientHandler for DemoClient {
 		_context: NotificationContext<RoleClient>,
 	) {
 		self.terminal.print(&render::log_message(&params));
+	}
+
+	/// On 2025-11-25 only: on 2026-07-28 the changes arrive on the listen stream.
+	async fn on_resource_updated(
+		&self,
+		params: ResourceUpdatedNotificationParam,
+		_context: NotificationContext<RoleClient>,
+	) {
+		self.terminal.print(&render::resource_updated(&params.uri));
+	}
+
+	/// On 2025-11-25 only, as [`Self::on_resource_updated`].
+	async fn on_resource_list_changed(&self, _context: NotificationContext<RoleClient>) {
+		self.terminal.print(render::RESOURCE_LIST_CHANGED);
 	}
 }

@@ -1,3 +1,4 @@
+mod cancellation;
 mod client;
 mod commands;
 mod config;
@@ -5,6 +6,7 @@ mod questions;
 mod render;
 mod repl;
 mod session;
+mod subscriptions;
 
 use std::{
 	collections::VecDeque,

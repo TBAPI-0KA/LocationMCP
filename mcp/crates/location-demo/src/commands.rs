@@ -32,6 +32,12 @@ pub enum Command {
 		prefix: String,
 	},
 	Level(LoggingLevel),
+	Subscribe {
+		uri: String,
+	},
+	Unsubscribe {
+		uri: String,
+	},
 	Quit,
 }
 
@@ -41,7 +47,7 @@ pub enum Command {
 pub struct UsageError(String);
 
 /// The commands with their arguments and what each does, in the order `help` lists them.
-pub const COMMANDS: [(&str, &str); 12] = [
+pub const COMMANDS: [(&str, &str); 14] = [
 	("help", "these commands"),
 	(
 		"info",
@@ -64,6 +70,14 @@ pub const COMMANDS: [(&str, &str); 12] = [
 	(
 		"level <level>",
 		"sets the level of the server's log messages, on 2025-11-25",
+	),
+	(
+		"subscribe <uri>",
+		"prints the changes of a resource as they arrive; as one command, until Ctrl+C",
+	),
+	(
+		"unsubscribe <uri>",
+		"stops printing the changes of a resource",
 	),
 	("quit", "ends the session, as the end of the input does"),
 ];
@@ -111,6 +125,18 @@ pub fn parse_line(line: &str) -> Result<Option<Command>, UsageError> {
 		"level" => match words.as_slice() {
 			[level] => Command::Level(logging_level(level)?),
 			_ => return Err(usage("level <level>")),
+		},
+		"subscribe" => match words.as_slice() {
+			[uri] => Command::Subscribe {
+				uri: (*uri).to_owned(),
+			},
+			_ => return Err(usage("subscribe <uri>")),
+		},
+		"unsubscribe" => match words.as_slice() {
+			[uri] => Command::Unsubscribe {
+				uri: (*uri).to_owned(),
+			},
+			_ => return Err(usage("unsubscribe <uri>")),
 		},
 		_ => {
 			return Err(UsageError(format!(

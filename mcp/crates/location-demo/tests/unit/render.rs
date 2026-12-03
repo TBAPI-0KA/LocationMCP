@@ -9,10 +9,10 @@ use rmcp::{
 		GetPromptResult, Implementation, LoggingLevel, LoggingMessageNotificationParam,
 		NumberOrString, ProgressNotificationParam, ProgressToken, Prompt, PromptArgument,
 		ProtocolVersion, ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
-		ServerCapabilities, ServerPeerInfo, Tool, ToolAnnotations,
+		ServerCapabilities, ServerPeerInfo, Task, TaskStatus, Tool, ToolAnnotations,
 	},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn a_text_block_is_printed_as_it_is() {
@@ -308,6 +308,8 @@ fn help_lists_every_command() {
 		"prompt",
 		"complete",
 		"level",
+		"subscribe",
+		"unsubscribe",
 		"quit",
 	] {
 		assert!(
@@ -315,4 +317,33 @@ fn help_lists_every_command() {
 			"{command}: {help}"
 		);
 	}
+}
+
+#[test]
+fn a_task_shows_its_status_and_its_status_message() {
+	let working = Task::new("t1", TaskStatus::Working, "", "").with_status_message("Queued");
+	assert_eq!(render::task(&working), "task t1: working, Queued");
+	let cancelled = Task::new("t1", TaskStatus::Cancelled, "", "");
+	assert_eq!(render::task(&cancelled), "task t1: cancelled");
+}
+
+#[test]
+fn a_task_error_shows_its_code_and_message() {
+	let Value::Object(error) = json!({ "code": -32603, "message": "Internal error" }) else {
+		unreachable!()
+	};
+	assert_eq!(render::task_error(&error), "error -32603: Internal error");
+	let Value::Object(other) = json!({ "reason": "unknown" }) else {
+		unreachable!()
+	};
+	assert_eq!(render::task_error(&other), r#"error: {"reason":"unknown"}"#);
+}
+
+#[test]
+fn changes_show_the_uri_or_the_resource_list() {
+	assert_eq!(
+		render::resource_updated("location://places/p1"),
+		"changed: location://places/p1"
+	);
+	assert_eq!(render::RESOURCE_LIST_CHANGED, "changed: the resource list");
 }

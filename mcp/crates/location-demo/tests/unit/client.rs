@@ -7,7 +7,10 @@ use location_demo::{
 };
 use rmcp::{
 	ClientHandler,
-	model::{ClientConfig, ElicitationCapability, FormElicitationCapability, ProtocolVersion},
+	model::{
+		ClientConfig, ElicitationCapability, FormElicitationCapability, ProtocolVersion,
+		TASKS_EXTENSION_ID,
+	},
 };
 
 fn info(era: Era) -> ClientConfig {
@@ -25,13 +28,15 @@ fn form_elicitation() -> ElicitationCapability {
 }
 
 #[test]
-fn declares_form_elicitation_alone_on_2026_07_28() {
+fn declares_form_elicitation_and_the_tasks_extension_on_2026_07_28() {
 	let info = info(Era::Modern);
 	assert_eq!(info.protocol_version, ProtocolVersion::V_2026_07_28);
 	assert_eq!(info.capabilities.elicitation, Some(form_elicitation()));
 	assert_eq!(info.capabilities.sampling, None);
 	assert_eq!(info.capabilities.roots, None);
-	assert_eq!(info.capabilities.extensions, None);
+	let extensions = info.capabilities.extensions.expect("extensions");
+	let identifiers: Vec<&str> = extensions.keys().map(String::as_str).collect();
+	assert_eq!(identifiers, [TASKS_EXTENSION_ID]);
 }
 
 #[test]

@@ -4,11 +4,11 @@
 #![allow(deprecated)]
 
 use rmcp::{
-	ServiceError,
+	ErrorData, ServiceError,
 	model::{
-		CallToolResult, CompletionInfo, ContentBlock, GetPromptResult, LoggingLevel,
+		CallToolResult, CompletionInfo, ContentBlock, GetPromptResult, JsonObject, LoggingLevel,
 		LoggingMessageNotificationParam, ProgressNotificationParam, Prompt, ReadResourceResult,
-		Resource, ResourceContents, ResourceTemplate, Role, ServerPeerInfo, Tool,
+		Resource, ResourceContents, ResourceTemplate, Role, ServerPeerInfo, Task, TaskStatus, Tool,
 	},
 };
 use serde_json::Value;
@@ -17,6 +17,9 @@ use crate::{commands::COMMANDS, connection::Transport};
 
 /// What stands for content of a kind that rmcp adds after this host was written.
 const UNSHOWN: &str = "(content of a kind this host does not show)";
+
+/// What a change of the resource list prints.
+pub const RESOURCE_LIST_CHANGED: &str = "changed: the resource list";
 
 /// The commands, one per line.
 #[must_use]
@@ -365,6 +368,40 @@ pub fn service_error(error: &ServiceError) -> String {
 		ServiceError::McpError(error) => format!("error {}: {}", error.code.0, error.message),
 		other => format!("error: {other}"),
 	}
+}
+
+/// `task <id>: working, Converted 120 of 1000 points`: the status, and the status message when
+/// the task has one.
+#[must_use]
+pub fn task(task: &Task) -> String {
+	let status = match task.status {
+		TaskStatus::Working => "working",
+		TaskStatus::InputRequired => "input_required",
+		TaskStatus::Completed => "completed",
+		TaskStatus::Failed => "failed",
+		TaskStatus::Cancelled => "cancelled",
+		_ => "of an unknown status",
+	};
+	match &task.status_message {
+		Some(message) => format!("task {}: {status}, {message}", task.task_id),
+		None => format!("task {}: {status}", task.task_id),
+	}
+}
+
+/// The error of a failed task: a JSON-RPC error as a protocol error, anything else as JSON.
+#[must_use]
+pub fn task_error(error: &JsonObject) -> String {
+	let error = Value::Object(error.clone());
+	match serde_json::from_value::<ErrorData>(error.clone()) {
+		Ok(error) => service_error(&ServiceError::McpError(error)),
+		Err(_) => format!("error: {error}"),
+	}
+}
+
+/// `changed: location://places/<id>`.
+#[must_use]
+pub fn resource_updated(uri: &str) -> String {
+	format!("changed: {uri}")
 }
 
 /// `<MIME type>, <size> bytes`.
