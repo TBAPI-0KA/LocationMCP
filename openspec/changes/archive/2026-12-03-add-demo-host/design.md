@@ -68,7 +68,7 @@ The same `Session` runs both. It reports whether a command failed, which only th
 
 ### Questions
 
-A form shows its message and asks for accept, decline or cancel; accept is the default. On accept the host asks each field in the schema's order. The question shows the field's title or name, its description, type, bounds, allowed values and default, and whether it is required. An empty line takes the default, leaves an optional field out, or asks a required field again. A value that does not parse as the field's type, or lies outside its bounds or allowed values, is asked again with the reason. Booleans take `y`, `yes`, `true`, `n`, `no` and `false`. The end of input or Ctrl+C during a question cancels it. A URL-mode request, which the host does not declare, is declined.
+A form shows its message and asks for accept, decline or cancel; accept is the default. On accept the host asks the required fields first, in the order of the schema's `required` list, then the others in the order they came over the wire. A JSON object's members carry no intended order, and the server, which serializes its forms through a sorted map, sends them alphabetically, which would ask for the optional `height` before `latitude`. The question shows the field's title or name, its description, type, bounds, allowed values and default, and whether it is required. An empty line takes the default, leaves an optional field out, or asks a required field again. A value that does not parse as the field's type, or lies outside its bounds or allowed values, is asked again with the reason. Booleans take `y`, `yes`, `true`, `n`, `no` and `false`. The end of input or Ctrl+C during a question cancels it. A URL-mode request, which the host does not declare, is declined.
 
 On 2026-07-28 `Session` sends `tools/call` through `call_tool_once` and matches its three answers. For an `input_required` result, `User` answers each elicitation request, in the order of the request keys. The call is then sent again with the result's `requestState` and the answers in `inputResponses`, for at most 10 rounds, the limit of rmcp's own helper. rmcp's `RunningService::call_tool` would answer the rounds itself, but it refuses a task, which the next change needs. On 2025-11-25 the server's `elicitation/create` reaches `DemoClient::create_elicitation` during the call, and the same `User` answers.
 
@@ -101,7 +101,7 @@ Unit tests (`tests/unit`, one module per source module):
 - Command parsing: every command, missing words, JSON to the end of the line, `argument=value` pairs.
 - Rendering of each content kind, listing, completion and banner.
 - Field input against schemas: each type, bounds, allowed values, defaults, required fields.
-- Configuration: unknown keys, relative paths, the executable suffix, a missing root.
+- Configuration parsed from text: unknown and missing keys, relative paths, the executable suffix, the URL's scheme.
 - `DemoClient`'s capabilities in each era.
 - `Session` against mocked `Connection`, `User` and `Terminal`:
 	- an `input_required` result answered and sent again with the state and the answers;
@@ -111,5 +111,7 @@ Unit tests (`tests/unit`, one module per source module):
 	- `level` on 2026-07-28;
 	- a failed command reported as failed: a usage error, a protocol error, an `isError` result.
 - `TerminalUser` against a mocked `Terminal`.
+
+Integration tests (`tests/integration`): configuration files on disk — the shipped file, roots canonicalized, a missing root, an unreadable file — since unit tests touch no files.
 
 The connection itself meets the real server in the end-to-end tests of `add-mcp-e2e-tests`. By hand: a session per transport and era against the stack.

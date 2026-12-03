@@ -1,0 +1,17 @@
+# The demo host on the host. Used with `location-demo --config config/location-demo.local.toml`, or
+# with its copy in deploy/: relative paths resolve against this file's directory, so both name the
+# same files.
+
+[http]
+# The stack's MCP server, which scripts/up.sh publishes on loopback.
+url = "http://127.0.0.1:43261/mcp"
+
+[stdio]
+# The packaged server and its configuration, which scripts/build.sh assembles in deploy/. A binary
+# named without an extension takes the platform's executable suffix.
+binary = "../deploy/location-mcp"
+config = "../deploy/location-mcp.local.toml"
+
+[roots]
+# The directories declared as roots to 2025-11-25 servers: the repository.
+directories = [".."]

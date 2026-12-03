@@ -150,8 +150,10 @@ stack_exit_codes_are_zero() {
 
 stack_deploy_package_is_clean() {
 	local deploy="$REPO_ROOT/deploy" leaked
-	[[ -f "$deploy/location-mcp" || -f "$deploy/location-mcp.exe" ]] || { info "no binary in deploy/"; return 1; }
-	[[ -f "$deploy/location-mcp.local.toml" ]] || { info "no configuration in deploy/"; return 1; }
+	[[ -f "$deploy/location-mcp" || -f "$deploy/location-mcp.exe" ]] || { info "no server binary in deploy/"; return 1; }
+	[[ -f "$deploy/location-mcp.local.toml" ]] || { info "no server configuration in deploy/"; return 1; }
+	[[ -f "$deploy/location-demo" || -f "$deploy/location-demo.exe" ]] || { info "no demo host binary in deploy/"; return 1; }
+	[[ -f "$deploy/location-demo.local.toml" ]] || { info "no demo host configuration in deploy/"; return 1; }
 	[[ -f "$deploy/VERSION" ]] || { info "no VERSION in deploy/"; return 1; }
 	leaked="$(deploy_leaks "$deploy")"
 	[[ -z "$leaked" ]] || { info "unexpected files: $leaked"; return 1; }
@@ -239,7 +241,7 @@ stack_e2e() {
 
 	info "Deploy package"
 	"$REPO_ROOT/scripts/build.sh"
-	stack_check "deploy/ holds the binary, configuration and VERSION, and no sources or symbols" stack_deploy_package_is_clean
+	stack_check "deploy/ holds both binaries, their configurations and VERSION, and no sources or symbols" stack_deploy_package_is_clean
 	stack_check "the packaged binary answers server/discover on stdio" stack_deploy_binary_answers_on_stdio
 	stack_check "the packaged binary serves the map view on stdio" stack_deploy_binary_serves_the_map_view
 

@@ -18,7 +18,7 @@ To develop and test, additionally:
 ## Repository layout
 
 - `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`), and the map view (`apps/map-view`), the MCP Apps view of the MCP server.
-- `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate, the `location-mcp-server` library crate and the `location-client` crate, the client of the location service.
+- `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate, the `location-mcp-server` library crate and the `location-client` crate, the client of the location service; and the `location-demo` crate, the [demo host](demo-host.md), a terminal MCP host on the rmcp client.
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
 - `openspec/`: the project spec, capability specs, changes in flight and the roadmap.
@@ -120,10 +120,11 @@ Native:
 scripts/build.sh
 ```
 
-This builds `location-mcp` in release mode (`cargo build --release --locked`) and assembles `deploy/`:
+This builds `location-mcp` and `location-demo` in release mode (`cargo build --release --locked --bin location-mcp --bin location-demo`) and assembles `deploy/`:
 
-- `location-mcp` (`location-mcp.exe` on Windows), the binary.
+- `location-mcp` (`location-mcp.exe` on Windows), the server's binary.
 - `location-mcp.local.toml`, its configuration (loopback only), copied from `config/`.
+- `location-demo` (`location-demo.exe` on Windows), the [demo host](demo-host.md), and `location-demo.local.toml`, its configuration, copied from `config/`.
 - `VERSION`, the stamp described under Versions.
 
 The script fails if `deploy/` would contain sources, debug symbols or source maps. The service is not packaged natively; it ships as an image only. Run the binary from `deploy/`:
@@ -447,8 +448,8 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | Group           | service (Bun)                                        | mcp (Cargo)                                      | scripts                   | stack              |
 | --------------- | ---------------------------------------------------- | ------------------------------------------------ | ------------------------- | ------------------ |
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
-| `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files    | `scripts/tests/*.test.sh` | -                  |
-| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks, prompts and deprecated features in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, and the service client against a service instance | - | - |
+| `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files | `scripts/tests/*.test.sh` | -                  |
+| `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks, prompts and deprecated features in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, the service client against a service instance, and the demo host's configuration files | - | - |
 | `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
@@ -462,7 +463,7 @@ The end-to-end group takes the stack down, then:
 - checks that the MCP container mounts `samples/` read-only, that `convert_file` converts `samples/capitals.csv` through it over Streamable HTTP, and that it refuses a host file outside `samples/`;
 - runs `up.sh` a second time and checks that the database volume survived;
 - stops the stack and checks that both apps exited with status 0;
-- runs `scripts/build.sh`, checks that `deploy/` holds the binary, configuration and `VERSION` and no sources or symbols, and that the packaged binary answers `server/discover` on stdio;
+- runs `scripts/build.sh`, checks that `deploy/` holds both binaries, their configurations and `VERSION` and no sources or symbols, and that the packaged binary answers `server/discover` on stdio;
 - when the database volume did not exist before the run, runs `down.sh --purge` and checks that no container, network or volume of the project is left.
 
 It then restores what it found: the stack up, only PostgreSQL up, or everything down. A database volume that existed before the run is kept. The group needs Docker, curl, Bun, Git and Cargo, and it rewrites `deploy/`.

@@ -1,0 +1,40 @@
+[package]
+name = "location-demo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "location-demo"
+path = "src/main.rs"
+
+[features]
+# mockall mocks of the crate's traits, for its test targets.
+mocks = ["dep:mockall"]
+
+[dependencies]
+async-trait.workspace = true
+clap.workspace = true
+dunce.workspace = true
+mockall = { workspace = true, optional = true }
+rmcp = { workspace = true, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rustyline.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }
+toml.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+# The crate's own test targets use its mocks.
+location-demo = { workspace = true, features = ["mocks"] }
+mockall.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "sync", "test-util"] }
+
+[lints]
+workspace = true
