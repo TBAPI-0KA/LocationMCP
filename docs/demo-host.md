@@ -290,6 +290,7 @@ The roots in practice: a copy of `samples/capitals.csv` in `artifacts/`, below t
 ```text
 $ deploy/location-demo --config deploy/location-demo.local.toml --transport stdio --protocol 2025-11-25 call convert_file '{"path":"artifacts/demo-roots-check.csv","to":"ecef"}'
 log info location-mcp: "Submitting a batch job of 40 points."
+log warning location-mcp: "The event stream of the location service is connected."
 progress 25/40: Converted 25 of 40 points
 log info location-mcp: "The batch job of 40 points completed after 843 ms."
 Converted 40 points from `llh` to `ecef`: job `<id>` completed. ...
