@@ -11,13 +11,13 @@ To run the stack:
 
 To develop and test, additionally:
 
-- Bun 1.x, for the service in `service/`, which the MCP integration tests also run.
+- Bun 1.x, for the service in `service/`, which the MCP integration tests also run, and for the map view, which is built with it and embedded in the MCP server's binary.
 - Rust stable through [rustup](https://rustup.rs). `mcp/rust-toolchain.toml` pins the stable channel with rustfmt and Clippy, so rustup installs them on first use.
 - curl, used by the MCP integration tests and the end-to-end tests.
 
 ## Repository layout
 
-- `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`).
+- `service/`: Bun workspace with the location service (`apps/location-service`) and the libraries it is built on (`packages/`), and the map view (`apps/map-view`), the MCP Apps view of the MCP server.
 - `mcp/`: Cargo workspace with the MCP server: the `location-mcp` binary crate, the `location-mcp-server` library crate and the `location-client` crate, the client of the location service.
 - `config/`: TOML configuration for every app and environment.
 - `scripts/`: Bash entry points (`up.sh`, `down.sh`, `build.sh`, `test.sh`), their helpers in `lib/` and the shell tests in `tests/`.
@@ -317,6 +317,38 @@ A client's roots are paths of its machine. The Compose container sees none of th
 
 The integration tests drive all three through an rmcp client in both protocol eras. A host on 2025-11-25 that supports them shows them too. Claude Code, started with `MCP_PROTOCOL_NEGOTIATION=legacy`, documents roots only: it answers `roots/list` with its launch directory and the added directories, so `location-stdio` converts coordinate files below them. Its documentation says nothing of sampling or logging.
 
+## The map view
+
+The server ships an MCP Apps view, a Leaflet map in one HTML document at `ui://location-mcp/map`. The document is built from `service/apps/map-view` and embedded in the binary at compile time; `resources/read` of the URI returns it with the MIME type `text/html;profile=mcp-app`, and the URI is not listed by `resources/list`. The tools that name it in their metadata open it with their results in a host that renders MCP Apps:
+
+- The place tools, `list_places`, `find_nearby_places`, `create_place`, `update_place` and `delete_place`: each place as a marker labeled with its name, its coordinates, height, description and tags in its popup. A nearby search also draws its point and its radius as a geodesic circle, with each place's distance; a deleted place is drawn hollow.
+- The measurement tools: `measure_distance` draws both points and the geodesic between them, labeled with the distance and its method, the azimuths in the popups of the ends; `find_destination` the origin, the destination and the geodesic from one to the other, with the distance and both azimuths; `measure_area` the polygon through the vertices with geodesic edges, labeled with the area and the perimeter. Paths are drawn along the geodesic, densified, and cross the antimeridian the short way.
+- The conversion tools, `convert_coordinates`, `convert_points` and `convert_file`: each point where it lies, placed by its LLH side, or by its ECEF or ENU side converted in the view, an ENU point around the origin of the call or of the batch job, which is drawn as well. A popup gives the point in the frames the call carries. A batch of more than 100 points carries no points in its result: the view reads them from `location://jobs/{id}/result` through the host, when the host relays resource reads, and otherwise names that URI.
+
+The view also asks its host for more, where the host announces it:
+
+- A click on the map outside any shape opens a popup with "Places near here": the view calls `find_nearby_places` through the host, with the radius that reaches the farthest corner of the visible map, and draws the answer; "Back" returns to the first drawing.
+- A click on a shape selects it, and the view tells the model about it with `ui/update-model-context`, so that a next prompt can refer to "this place".
+- When the host offers full screen, a control switches to it and back.
+- "OpenStreetMap" in the attribution opens its copyright page through the host.
+
+MCPJam Inspector announces all four.
+
+A host without MCP Apps ignores the metadata and receives the same text and structured results as before.
+
+Hosts that render MCP Apps and reach a local server include MCPJam Inspector, the basic-host of the MCP Apps extension and VS Code with Copilot Chat. Claude Code does not render MCP Apps. To try the view in MCPJam Inspector:
+
+1. Raise the stack with `scripts/up.sh`.
+2. Start the inspector with `npx @mcpjam/inspector@latest`. It prints its address with a sign-in token; keep that link private.
+3. Connect a server over Streamable HTTP at `http://127.0.0.1:43261/mcp`.
+4. Open the Playground, pick a place tool in its tool panel, for example `list_places`, and run it: the result opens in the map, rendered as a host renders it, without a model. The Tools page shows the raw result only.
+
+MCPJam Inspector ends a call after 10 seconds, so `samples/grid-1000.csv`, which the stack converts in about 20, cannot finish there; `convert_points` with more than 100 points shows the read through the host within that time. It also caps the views open at once, each run opening one per client pane: when it answers that it could not open the app, clear the Playground's chat.
+
+The map is verified in MCPJam Inspector 3.27, which connects with the initialize handshake of 2025-11-25.
+
+The map loads its tiles from OpenStreetMap inside the host's sandbox, so OpenStreetMap learns which area is viewed. The view's `_meta.ui.csp` declares that domain and no other. A land outline bundled in the view stays on screen when the tiles do not load, for example in a host that blocks them.
+
 ## Running from source
 
 The service needs the Compose database, and both apps use the same ports as their containers. If the stack is up, stop just its app containers; otherwise start just PostgreSQL:
@@ -338,10 +370,13 @@ The relative config path resolves against `service/apps/location-service`, where
 
 The service needs its database to start: before it listens, it connects and applies the pending migrations, each in its own transaction. When the database is unreachable or a migration fails, it logs the error and exits with status 1. In the stack, Compose starts the service only once PostgreSQL is healthy.
 
-The MCP server, with cargo:
+The MCP server, with cargo. It embeds the map view, so build that first; the build writes `artifacts/map-view/map.html`, which every cargo build needs:
 
 ```bash
-cd mcp
+cd service
+bun install --frozen-lockfile
+bun run --cwd apps/map-view build
+cd ../mcp
 cargo run --bin location-mcp -- --config ../config/location-mcp.local.toml serve --transport http
 ```
 
@@ -435,7 +470,8 @@ It then restores what it found: the stack up, only PostgreSQL up, or everything 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` with `integration__tools__tool_listing_with_sampling.snap` next to it, the listing of a legacy client that declared sampling, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- Map view: `service/apps/map-view/test/unit/`, run by the Bun suite like the other apps.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` with `integration__tools__tool_listing_with_sampling.snap` next to it, the listing of a legacy client that declared sampling, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. The tool listings carry the map metadata of the tools that open the map, and the capabilities the `io.modelcontextprotocol/ui` extension. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

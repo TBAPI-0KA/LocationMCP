@@ -12,6 +12,7 @@ The MCP server is the point of the prototype and exercises as much of the protoc
 
 - **location-mcp** — the MCP server: Rust, Tokio, rmcp. Transports: stdio for hosts that launch it, Streamable HTTP at `http://127.0.0.1:43261/mcp` for hosts that connect to it.
 - **location-service** — the REST API: Bun, TypeScript, Hono, TypeORM, at `http://127.0.0.1:43260/api/v1`, with its OpenAPI document and reference UI.
+- **map view** — an MCP Apps view, a Leaflet map built with Bun in `service/apps/map-view` and embedded in the MCP server, which hosts that render MCP Apps open with the place tools' results.
 - **PostgreSQL** — storage for places and batch jobs, at `127.0.0.1:43262` from the host.
 - **Demo host** — a terminal MCP host on the rmcp client. It drives the server in either protocol era, answers elicitations, follows tasks and subscriptions, and runs the end-to-end tests.
 
@@ -35,7 +36,7 @@ The MCP server calls the service over REST and follows one server-sent event str
 
 ## Repository layout
 
-- `service/` — Bun workspace: the location service and its packages.
+- `service/` — Bun workspace: the location service, its packages and the map view.
 - `mcp/` — Cargo workspace: the MCP server and its crates.
 - `config/` — TOML configuration for every app and environment.
 - `scripts/` — Bash entry points, run natively on Linux and macOS and through Git Bash on Windows.

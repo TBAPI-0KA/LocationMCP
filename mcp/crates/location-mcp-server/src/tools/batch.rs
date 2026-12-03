@@ -99,6 +99,7 @@ const CONVERT_POINTS: Definition = Definition {
 		and, for at most 100 points, the converted points in input order, with links to the job \
 		and to its result; a client that supports tasks gets a task to poll instead.",
 	effect: Effect::Creates,
+	opens_map: true,
 };
 
 const CONVERT_FILE: Definition = Definition {
@@ -116,6 +117,7 @@ const CONVERT_FILE: Definition = Definition {
 		points in input order, with links to the job and to its result; a client that supports \
 		tasks gets a task to poll instead.",
 	effect: Effect::Creates,
+	opens_map: true,
 };
 
 /// The arguments of `convert_points`.

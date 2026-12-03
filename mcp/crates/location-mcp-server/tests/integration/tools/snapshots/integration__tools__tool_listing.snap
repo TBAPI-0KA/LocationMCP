@@ -266,6 +266,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -569,6 +574,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -946,6 +956,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1065,6 +1080,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1165,6 +1185,11 @@ expression: modern
       "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1285,6 +1310,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1426,6 +1456,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1538,6 +1573,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1620,6 +1660,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1741,6 +1786,11 @@ expression: modern
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   },
   {
@@ -1875,6 +1925,11 @@ expression: modern
       "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": false
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://location-mcp/map"
+      }
     }
   }
 ]

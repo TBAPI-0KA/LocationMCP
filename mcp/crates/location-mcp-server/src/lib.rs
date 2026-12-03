@@ -8,6 +8,7 @@ pub mod prompts;
 pub mod resources;
 pub mod subscriptions;
 pub mod tools;
+pub mod view;
 
 use std::{
 	fmt,
@@ -30,8 +31,8 @@ use rmcp::{
 		GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, InitializeRequestParams,
 		InitializeResult, JsonObject, ListPromptsResult, ListResourceTemplatesResult,
 		ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
-		ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
-		SetLevelRequestMethod, SubscribeRequestParams, SubscriptionFilter,
+		ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ServerCapabilities,
+		ServerConfig, SetLevelRequestMethod, SubscribeRequestParams, SubscriptionFilter,
 		UnsubscribeRequestParams, UpdateTaskParams,
 	},
 	service::{MaybeSendFuture, NotificationContext, RequestContext, SubscriptionContext},
@@ -264,6 +265,10 @@ impl ServerHandler for LocationMcpServer {
 			.enable_tasks()
 			.build();
 		capabilities.logging = Some(JsonObject::new());
+		capabilities
+			.extensions
+			.get_or_insert_default()
+			.insert(view::UI_EXTENSION_ID.to_owned(), JsonObject::new());
 		ServerConfig::new(capabilities)
 			.with_server_info(
 				Implementation::new(SERVER_NAME, self.version.clone()).with_title(SERVER_TITLE),
@@ -443,6 +448,12 @@ impl ServerHandler for LocationMcpServer {
 		request: ReadResourceRequestParams,
 		_context: RequestContext<RoleServer>,
 	) -> Result<ReadResourceResponse, ErrorData> {
+		if request.uri == view::MAP_VIEW_URI {
+			return Ok(ReadResourceResult::new(vec![view::contents()])
+				.with_ttl_ms(LISTING_TTL_MS)
+				.with_cache_scope(CacheScope::Public)
+				.into());
+		}
 		let result = resources::read(self.service.as_ref(), &request.uri).await?;
 		Ok(result
 			.with_ttl_ms(LIVE_TTL_MS)

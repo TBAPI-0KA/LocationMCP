@@ -1,0 +1,138 @@
+@import "leaflet/dist/leaflet.css";
+
+/* The host's style variables, set on the root element, win over these defaults. */
+:root {
+	--view-background: var(--color-background-primary, #ffffff);
+	--view-text: var(--color-text-primary, #1f2937);
+	--view-border: var(--color-border-primary, #d1d5db);
+	--view-font: var(--font-sans, system-ui, sans-serif);
+	--map-sea: #dce8f1;
+	--map-land: #f2efe9;
+	--map-coast: #b4ada2;
+	color-scheme: light;
+}
+
+.dark {
+	--view-background: var(--color-background-primary, #1f2937);
+	--view-text: var(--color-text-primary, #f3f4f6);
+	--view-border: var(--color-border-primary, #4b5563);
+	--map-sea: #172532;
+	--map-land: #2c3640;
+	--map-coast: #4f5a66;
+	color-scheme: dark;
+}
+
+body {
+	margin: 0;
+	overflow: hidden;
+}
+
+.map {
+	height: 400px;
+}
+
+.leaflet-container {
+	background: var(--map-sea);
+	font-family: var(--view-font);
+}
+
+/* The land outline beneath the tiles: CSS wins over the attributes Leaflet sets. */
+.leaflet-land-pane path {
+	fill: var(--map-land);
+	fill-opacity: 1;
+	stroke: var(--map-coast);
+	stroke-width: 1;
+}
+
+.leaflet-bar a,
+.leaflet-control-attribution,
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip,
+.leaflet-tooltip,
+.messages {
+	background: var(--view-background);
+	color: var(--view-text);
+}
+
+.leaflet-bar a {
+	border-bottom-color: var(--view-border);
+}
+
+/* The view's own controls: a text button in a bar of its own. */
+.leaflet-bar button {
+	display: block;
+	height: 30px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 2px;
+	background: var(--view-background);
+	color: var(--view-text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.leaflet-bar button:hover,
+.leaflet-bar button:focus-visible {
+	background: color-mix(in srgb, var(--view-text) 8%, var(--view-background));
+}
+
+.leaflet-container .leaflet-control-attribution {
+	background: color-mix(in srgb, var(--view-background) 80%, transparent);
+}
+
+/* "OpenStreetMap" in the attribution: a button that the host opens the link for, styled as a link. */
+.leaflet-control-attribution button {
+	padding: 0;
+	border: none;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.leaflet-popup-content button {
+	font: inherit;
+	cursor: pointer;
+}
+
+.leaflet-tooltip {
+	border-color: var(--view-border);
+}
+
+.leaflet-tooltip-right::before {
+	border-right-color: var(--view-border);
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+	color: var(--view-text);
+}
+
+.leaflet-popup-content strong {
+	display: block;
+	margin-bottom: 4px;
+}
+
+.leaflet-popup-content dl {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 2px 12px;
+	margin: 0;
+}
+
+.leaflet-popup-content dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.messages {
+	max-width: 260px;
+	padding: 6px 10px;
+	border: 1px solid var(--view-border);
+	border-radius: 4px;
+}
+
+.messages p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}

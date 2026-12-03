@@ -16,6 +16,7 @@ mcp_cargo() {
 }
 
 mcp_static() {
+	build_map_view
 	info "mcp: rustfmt"
 	mcp_cargo fmt --all --check || return 1
 	info "mcp: clippy"
@@ -23,6 +24,7 @@ mcp_static() {
 }
 
 mcp_unit() {
+	build_map_view
 	info "mcp: unit tests"
 	mcp_cargo test --workspace --test unit --locked
 }
@@ -76,6 +78,7 @@ mcp_stop_test_service() {
 mcp_integration() {
 	require_test_database
 	service_prepare
+	build_map_view
 	mcp_start_test_service
 	info "mcp: integration tests"
 	mcp_cargo test --workspace --test integration --locked

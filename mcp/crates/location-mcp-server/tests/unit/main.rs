@@ -6,3 +6,4 @@ mod prompts;
 mod resources;
 mod subscriptions;
 mod tools;
+mod view;
