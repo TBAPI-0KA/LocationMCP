@@ -37,7 +37,7 @@ The MCP server calls the service over REST and follows one server-sent event str
 ## Repository layout
 
 - `service/` — Bun workspace: the location service, its packages and the map view.
-- `mcp/` — Cargo workspace: the MCP server and its crates.
+- `mcp/` — Cargo workspace: the MCP server and its crates, and the demo host.
 - `config/` — TOML configuration for every app and environment.
 - `scripts/` — Bash entry points, run natively on Linux and macOS and through Git Bash on Windows.
 - `samples/` — coordinate files for trying the batch tools.

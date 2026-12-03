@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/location-client", "crates/location-mcp-server", "crates/location-mcp"]
+members = ["crates/location-client", "crates/location-mcp-server", "crates/location-mcp", "crates/location-demo"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,10 +27,12 @@ hyper-util = { version = "0.1.21", features = ["http1", "server-graceful", "serv
 insta = { version = "1.49.0", features = ["json"] }
 junction = "2.1.0"
 location-client = { path = "crates/location-client" }
+location-demo = { path = "crates/location-demo" }
 location-mcp-server = { path = "crates/location-mcp-server" }
 mockall = "0.15.0"
 reqwest = { version = "0.13.5", default-features = false }
 rmcp = { version = "3.12.0", default-features = false, features = ["base64", "elicitation", "macros", "request-state", "server", "transport-io", "transport-streamable-http-server"] }
+rustyline = { version = "19.0.0", default-features = false }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
