@@ -1,3 +1,4 @@
+import type { ReadResourceResult } from "@modelcontextprotocol/client";
 import {
 	App,
 	type McpUiHostContext,
@@ -43,6 +44,22 @@ export class AppViewHost implements ViewHost {
 		};
 		await this.app.connect();
 		return this.context();
+	}
+
+	public relaysResourceReads(): boolean {
+		return this.app.getHostCapabilities()?.serverResources !== undefined;
+	}
+
+	public async readResource(uri: string): Promise<string> {
+		const { contents }: ReadResourceResult = await this.app.readServerResource({
+			uri,
+		});
+		for (const content of contents) {
+			if ("text" in content) {
+				return content.text;
+			}
+		}
+		throw new Error(`${uri} has no text content.`);
 	}
 
 	private context(): McpUiHostContext {

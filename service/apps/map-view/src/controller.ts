@@ -1,8 +1,9 @@
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import { z } from "zod";
 import type { ToolResult, ViewHost, ViewListener } from "./host/view-host.ts";
 import type { Appearance, MapRenderer } from "./map/map-renderer.ts";
 import { alignLongitudes } from "./scenes/align.ts";
-import { sceneBuilderFor } from "./scenes/index.ts";
+import { pointsResourceFor, sceneBuilderFor } from "./scenes/index.ts";
 import type { Scene, SceneBuilder } from "./scenes/scene.ts";
 import { messageScene } from "./scenes/scene.ts";
 
@@ -14,6 +15,11 @@ export const CALL_CANCELLED: string = "The call was cancelled.";
 export const NO_TOOL: string =
 	"The host did not name the tool, so the map draws nothing.";
 export const CANNOT_DRAW: string = "The map cannot draw this result.";
+
+/** What a job's result resource holds. */
+const jobResultSchema: z.ZodType<{ points: unknown[] }> = z.object({
+	points: z.array(z.unknown()),
+});
 
 export interface MapControllerDependencies {
 	viewHost: ViewHost;
@@ -44,7 +50,12 @@ export class MapController implements ViewListener {
 	}
 
 	public toolResult(result: ToolResult): void {
-		this.mapRenderer.draw(alignLongitudes(this.sceneOf(result)));
+		const resource: string | undefined = this.pointsResourceOf(result);
+		if (resource === undefined || !this.viewHost.relaysResourceReads()) {
+			this.draw(this.sceneOf(result));
+			return;
+		}
+		void this.drawWithResource(result, resource);
 	}
 
 	public toolCancelled(reason: string | undefined): void {
@@ -62,6 +73,47 @@ export class MapController implements ViewListener {
 
 	public teardown(): void {
 		this.mapRenderer.remove();
+	}
+
+	private draw(scene: Scene): void {
+		this.mapRenderer.draw(alignLongitudes(scene));
+	}
+
+	/** The resource that holds the points of a completed batch whose result does not carry them. */
+	private pointsResourceOf(result: ToolResult): string | undefined {
+		const toolName: string | undefined = this.context.toolInfo?.tool.name;
+		return result.isError === true || toolName === undefined
+			? undefined
+			: pointsResourceFor(toolName, result.structuredContent);
+	}
+
+	/** Draws the batch with the points read through the host; when the read fails, the batch's summary and the reason. */
+	private async drawWithResource(
+		result: ToolResult,
+		resource: string,
+	): Promise<void> {
+		try {
+			const { points }: { points: unknown[] } = jobResultSchema.parse(
+				JSON.parse(await this.viewHost.readResource(resource)),
+			);
+			this.draw(
+				this.sceneOf({
+					...result,
+					structuredContent: { ...(result.structuredContent ?? {}), points },
+				}),
+			);
+		} catch (error) {
+			const summary: Scene = this.sceneOf(result);
+			const reason: string =
+				error instanceof Error ? error.message : String(error);
+			this.draw({
+				...summary,
+				messages: [
+					...summary.messages,
+					`Reading ${resource} through the host failed: ${reason}`,
+				],
+			});
+		}
 	}
 
 	private sceneOf(result: ToolResult): Scene {

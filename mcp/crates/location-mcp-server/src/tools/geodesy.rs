@@ -60,7 +60,7 @@ const CONVERT_COORDINATES: Definition = Definition {
 		frame `from`. `origin`, an LLH point, is required when `from` or `to` is `enu`. Returns the \
 		point in the members of the frame `to`.",
 	effect: Effect::Reads,
-	opens_map: false,
+	opens_map: true,
 };
 
 const MEASURE_DISTANCE: Definition = Definition {

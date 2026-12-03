@@ -2,7 +2,7 @@
 
 ### Requirement: Conversion drawings
 
-`convert_coordinates`, `convert_points` and `convert_file` SHALL open the map. The view SHALL draw each converted point at its geodetic position, taken from the LLH side of the conversion, or computed from its ECEF side, or from its ENU side with the origin of the call or of the batch job. It SHALL draw the origin of an ENU conversion, SHALL give in each point's popup its coordinates in every frame it knows, and SHALL leave out, counted in a message, a point it cannot place.
+`convert_coordinates`, `convert_points` and `convert_file` SHALL open the map. The view SHALL draw each converted point at its geodetic position, taken from the LLH side of the conversion, or computed from its ECEF side, or from its ENU side with the origin of the call or of the batch job. It SHALL draw the origin of an ENU conversion, SHALL give in each point's popup its coordinates in the frames the call carries, and SHALL leave out, counted in a message, a point it cannot place.
 
 #### Scenario: Listing
 

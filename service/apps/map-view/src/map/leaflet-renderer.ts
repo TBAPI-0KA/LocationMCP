@@ -36,6 +36,13 @@ const MARKER_STYLES: Readonly<Record<MarkerKind, L.CircleMarkerOptions>> = {
 		fillColor: "#111827",
 		fillOpacity: 1,
 	},
+	origin: {
+		radius: 7,
+		color: "#ffffff",
+		weight: 2,
+		fillColor: "#ea580c",
+		fillOpacity: 1,
+	},
 };
 const PATH_STYLE: L.PolylineOptions = { color: ACCENT, weight: 3 };
 /** Where a label sits: right of a marker, above the middle of a path, on the center of an area, so that it hides neither the shape nor its ends. */
@@ -161,7 +168,9 @@ export class LeafletRenderer implements MapRenderer {
 			});
 		}
 		if (shape.popup !== undefined) {
-			layer.bindPopup(popupContent(document, shape.popup));
+			// Built on opening: a batch has thousands of popups, and few are opened.
+			const popup: Popup = shape.popup;
+			layer.bindPopup((): HTMLElement => popupContent(document, popup));
 		}
 		this.scene.addLayer(layer);
 	}

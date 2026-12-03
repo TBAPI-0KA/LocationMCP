@@ -22,4 +22,8 @@ export interface ViewListener {
 export interface ViewHost {
 	/** Connects to the host with the listener in place, and returns the host context. */
 	connect(listener: ViewListener): Promise<McpUiHostContext>;
+	/** Whether the host relays the view's reads of the server's resources; known once connected. */
+	relaysResourceReads(): boolean;
+	/** The text of a resource of the server, read through the host. */
+	readResource(uri: string): Promise<string>;
 }

@@ -323,6 +323,7 @@ The server ships an MCP Apps view, a Leaflet map in one HTML document at `ui://l
 
 - The place tools, `list_places`, `find_nearby_places`, `create_place`, `update_place` and `delete_place`: each place as a marker labeled with its name, its coordinates, height, description and tags in its popup. A nearby search also draws its point and its radius as a geodesic circle, with each place's distance; a deleted place is drawn hollow.
 - The measurement tools: `measure_distance` draws both points and the geodesic between them, labeled with the distance and its method, the azimuths in the popups of the ends; `find_destination` the origin, the destination and the geodesic from one to the other, with the distance and both azimuths; `measure_area` the polygon through the vertices with geodesic edges, labeled with the area and the perimeter. Paths are drawn along the geodesic, densified, and cross the antimeridian the short way.
+- The conversion tools, `convert_coordinates`, `convert_points` and `convert_file`: each point where it lies, placed by its LLH side, or by its ECEF or ENU side converted in the view, an ENU point around the origin of the call or of the batch job, which is drawn as well. A popup gives the point in the frames the call carries. A batch of more than 100 points carries no points in its result: the view reads them from `location://jobs/{id}/result` through the host, when the host relays resource reads, and otherwise names that URI.
 
 A host without MCP Apps ignores the metadata and receives the same text and structured results as before.
 
@@ -332,6 +333,8 @@ Hosts that render MCP Apps and reach a local server include MCPJam Inspector, th
 2. Start the inspector with `npx @mcpjam/inspector@latest`. It prints its address with a sign-in token; keep that link private.
 3. Connect a server over Streamable HTTP at `http://127.0.0.1:43261/mcp`.
 4. Open the Playground, pick a place tool in its tool panel, for example `list_places`, and run it: the result opens in the map, rendered as a host renders it, without a model. The Tools page shows the raw result only.
+
+MCPJam Inspector ends a call after 10 seconds, so `samples/grid-1000.csv`, which the stack converts in about 20, cannot finish there; `convert_points` with more than 100 points shows the read through the host within that time. It also caps the views open at once, each run opening one per client pane: when it answers that it could not open the app, clear the Playground's chat.
 
 The map is verified in MCPJam Inspector 3.27, which connects with the initialize handshake of 2025-11-25.
 

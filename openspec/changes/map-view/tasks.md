@@ -8,7 +8,7 @@
 
 ## 3. Commit "Draw conversions on the map" — archives `add-conversion-drawings`
 
-- [ ] 3.1 Implement `add-conversion-drawings` and archive it
+- [x] 3.1 Implement `add-conversion-drawings` and archive it
 
 ## 4. Commit "Add map interactions" — archives `add-map-interactions` and this change
 

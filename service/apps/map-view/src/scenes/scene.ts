@@ -17,7 +17,7 @@ export interface Popup {
 }
 
 /** What a marker stands for; the renderer gives each kind its look. */
-export type MarkerKind = "place" | "deleted-place" | "point";
+export type MarkerKind = "place" | "deleted-place" | "point" | "origin";
 
 export interface Marker {
 	readonly kind: MarkerKind;
