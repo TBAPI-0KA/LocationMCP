@@ -20,7 +20,9 @@ mcp_static() {
 	info "mcp: rustfmt"
 	mcp_cargo fmt --all --check || return 1
 	info "mcp: clippy"
-	mcp_cargo clippy --workspace --all-targets --locked -- -D warnings
+	mcp_cargo clippy --workspace --all-targets --locked -- -D warnings || return 1
+	# --all-targets leaves out test targets with `test = false`, such as the end-to-end tests.
+	mcp_cargo clippy -p location-demo --test e2e --locked -- -D warnings
 }
 
 mcp_unit() {

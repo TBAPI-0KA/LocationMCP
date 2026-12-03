@@ -21,7 +21,7 @@ For every target the MCP end-to-end tests SHALL check the server's identity and 
 #### Scenario: Batch on each target
 
 - **WHEN** the tests convert `samples/capitals.csv` on each target
-- **THEN** a 2026-07-28 target answers with a task that completes, a 2025-11-25 target sends progress up to 40 of 40, and every target's result holds 40 points
+- **THEN** a 2026-07-28 target answers with a task that completes, a 2025-11-25 target sends progress counting the converted points of 40, and every target's result holds 40 points
 
 #### Scenario: Packaged demo host
 

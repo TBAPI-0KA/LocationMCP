@@ -111,29 +111,6 @@ stack_samples_are_read_only() {
 	[[ "$writable" == "false" ]] || { info "samples mount writable: '$writable'"; return 1; }
 }
 
-# stack_call_tool <name> <arguments JSON>: a stateless 2026-07-28 tools/call over Streamable HTTP; prints the response.
-stack_call_tool() {
-	local meta='{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}'
-	curl --silent --max-time 120 "http://127.0.0.1:$MCP_PORT/mcp" \
-		-H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
-		-H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H "Mcp-Name: $1" \
-		--data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"_meta\":$meta,\"name\":\"$1\",\"arguments\":$2}}"
-}
-
-stack_converts_a_sample() {
-	local reply
-	reply="$(stack_call_tool convert_file '{"path":"samples/capitals.csv","to":"ecef"}')" || return 1
-	grep -q '"isError":false' <<<"$reply" && grep -q '"total":40' <<<"$reply" \
-		|| { info "convert_file reply: $reply"; return 1; }
-}
-
-stack_refuses_a_file_outside_the_samples() {
-	local reply
-	reply="$(stack_call_tool convert_file '{"path":"compose.yaml","to":"ecef"}')" || return 1
-	grep -q '"isError":true' <<<"$reply" && grep -q 'outside the allowed directories' <<<"$reply" \
-		|| { info "convert_file reply: $reply"; return 1; }
-}
-
 stack_database_marker_survives() {
 	local found
 	found="$(stack_psql --tuples-only --no-align --command "SELECT to_regclass('$STACK_MARKER_TABLE')" | tr -d '\r')" || return 1
@@ -165,40 +142,10 @@ stack_project_is_gone() {
 	[[ -z "$left" ]] || { info "left over: $left"; return 1; }
 }
 
-# stack_map_view_reply_is_the_view <reply>: one content of the map view, with the MCP Apps MIME type.
-stack_map_view_reply_is_the_view() {
-	[[ "$(grep -o '"mimeType":"text/html;profile=mcp-app"' <<<"$1" | wc -l)" -eq 1 ]] \
-		&& grep -q '"uri":"ui://location-mcp/map"' <<<"$1" \
-		|| { info "resources/read reply: ${1:0:300}"; return 1; }
-}
-
-STACK_MAP_VIEW_REQUEST='{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}},"uri":"ui://location-mcp/map"}}'
-
-stack_serves_the_map_view() {
-	local reply
-	reply="$(curl --silent --max-time 30 "http://127.0.0.1:$MCP_PORT/mcp" \
-		-H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
-		-H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: resources/read' -H 'Mcp-Name: ui://location-mcp/map' \
-		--data "$STACK_MAP_VIEW_REQUEST")" || return 1
-	stack_map_view_reply_is_the_view "$reply"
-}
-
-stack_deploy_binary_serves_the_map_view() {
-	local reply
-	reply="$(cd "$REPO_ROOT/deploy" && printf '%s\n' "$STACK_MAP_VIEW_REQUEST" \
-		| ./location-mcp --config location-mcp.local.toml serve --transport stdio 2>/dev/null)" || return 1
-	stack_map_view_reply_is_the_view "$reply"
-}
-
-stack_deploy_binary_answers_on_stdio() {
-	local request reply commit
-	request='{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
-	commit="$(cut -d' ' -f1 "$REPO_ROOT/deploy/VERSION")"
-	reply="$(cd "$REPO_ROOT/deploy" && printf '%s\n' "$request" \
-		| ./location-mcp --config location-mcp.local.toml serve --transport stdio 2>/dev/null)" || return 1
-	grep -q '"jsonrpc":"2.0"' <<<"$reply" && grep -q '"name":"location-mcp"' <<<"$reply" \
-		&& grep -q "\"version\":\"$commit\"" <<<"$reply" \
-		|| { info "stdio reply: $reply"; return 1; }
+# The demo host's end-to-end tests: MCP over stdio and Streamable HTTP in both protocol revisions,
+# against the stack and the packaged server.
+stack_mcp_tests() {
+	(cd "$REPO_ROOT/mcp" && cargo test -p location-demo --test e2e --locked)
 }
 
 stack_e2e() {
@@ -206,6 +153,7 @@ stack_e2e() {
 	require_cmd curl "Install curl."
 	require_cmd bun "Install Bun 1.x: https://bun.sh"
 	require_cmd git "Install Git: https://git-scm.com"
+	require_cmd cargo "Install Rust stable from https://rustup.rs"
 
 	STACK_WAS_RUNNING="$(compose ps --status running --services)"
 	local volume_existed=""
@@ -226,9 +174,13 @@ stack_e2e() {
 	stack_check "every published port is bound to 127.0.0.1" stack_ports_on_loopback_only
 	stack_check "neither app container runs as root" stack_runs_as_non_root
 	stack_check "the MCP container mounts samples/ read-only" stack_samples_are_read_only
-	stack_check "the container serves the map view over Streamable HTTP" stack_serves_the_map_view
-	stack_check "convert_file converts samples/capitals.csv in the container" stack_converts_a_sample
-	stack_check "convert_file refuses a host file outside samples/" stack_refuses_a_file_outside_the_samples
+
+	info "Deploy package"
+	"$REPO_ROOT/scripts/build.sh"
+	stack_check "deploy/ holds both binaries, their configurations and VERSION, and no sources or symbols" stack_deploy_package_is_clean
+
+	info "MCP end-to-end tests"
+	stack_check "the demo host's MCP tests pass against the container and the packaged server" stack_mcp_tests
 
 	stack_psql --command "CREATE TABLE $STACK_MARKER_TABLE (id integer)" >/dev/null
 	"$REPO_ROOT/scripts/up.sh"
@@ -238,12 +190,6 @@ stack_e2e() {
 	info "Stopping the stack"
 	compose stop >/dev/null
 	stack_check "both app containers exited with status 0" stack_exit_codes_are_zero
-
-	info "Deploy package"
-	"$REPO_ROOT/scripts/build.sh"
-	stack_check "deploy/ holds both binaries, their configurations and VERSION, and no sources or symbols" stack_deploy_package_is_clean
-	stack_check "the packaged binary answers server/discover on stdio" stack_deploy_binary_answers_on_stdio
-	stack_check "the packaged binary serves the map view on stdio" stack_deploy_binary_serves_the_map_view
 
 	if [[ -n "$volume_existed" ]]; then
 		info "Purge: skipped, the database volume existed before this run and stays"

@@ -11,6 +11,12 @@ path = "src/lib.rs"
 name = "location-demo"
 path = "src/main.rs"
 
+# Against the running stack and deploy/: left out of a plain `cargo test`, run with `--test e2e`.
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"
+test = false
+
 [features]
 # mockall mocks of the crate's traits, for its test targets.
 mocks = ["dep:mockall"]

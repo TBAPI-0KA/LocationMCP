@@ -450,7 +450,7 @@ Without flags every group runs; flags combine (`scripts/test.sh --static --unit`
 | `--static`      | Biome format check, ESLint, `tsc --noEmit`           | `cargo fmt --check`, Clippy with warnings denied | -                         | -                  |
 | `--unit`        | `bun test` on `test/unit`; no network, no database   | the `unit` test targets; no network, no files | `scripts/tests/*.test.sh` | -                  |
 | `--integration` | `bun test` on `test/integration`, against PostgreSQL | the `integration` test targets: the tools, questions, resources, subscriptions, batch conversions, tasks, prompts and deprecated features in both protocol eras in-process, with snapshots of the tool, prompt and resource template listings and the capabilities, file access on temporary directories and the samples, HTTP transport with a listen stream and progress, CLI, stdio, the service client against a service instance, and the demo host's configuration files | - | - |
-| `--e2e`         | -                                                    | -                                                | -                         | the Compose stack  |
+| `--e2e`         | -                                                    | -                                                | -                         | the Compose stack and `deploy/`, with the demo host's `e2e` test target against both |
 
 The service's integration tests use the `location_test` database, which the Compose PostgreSQL creates when it initializes an empty volume. `scripts/test.sh` starts the `postgres` service when it is not running and stops it again on exit; a database that was already running is left running.
 
@@ -459,20 +459,33 @@ The MCP integration group needs Bun and the test database too. Before the Cargo 
 The end-to-end group takes the stack down, then:
 
 - checks that `up.sh` refuses a busy port before it starts building;
-- raises the stack with `up.sh` and checks that both apps report the current `git describe` version, that every published port is bound to 127.0.0.1 and that neither app container runs as root;
-- checks that the MCP container mounts `samples/` read-only, that `convert_file` converts `samples/capitals.csv` through it over Streamable HTTP, and that it refuses a host file outside `samples/`;
+- raises the stack with `up.sh` and checks that both apps report the current `git describe` version, that every published port is bound to 127.0.0.1, that neither app container runs as root and that the MCP container mounts `samples/` read-only;
+- runs `scripts/build.sh` and checks that `deploy/` holds both binaries, their configurations and `VERSION` and no sources or symbols;
+- runs the MCP end-to-end tests, `cargo test -p location-demo --test e2e --locked` from `mcp/`, as one check;
 - runs `up.sh` a second time and checks that the database volume survived;
 - stops the stack and checks that both apps exited with status 0;
-- runs `scripts/build.sh`, checks that `deploy/` holds both binaries, their configurations and `VERSION` and no sources or symbols, and that the packaged binary answers `server/discover` on stdio;
 - when the database volume did not exist before the run, runs `down.sh --purge` and checks that no container, network or volume of the project is left.
 
 It then restores what it found: the stack up, only PostgreSQL up, or everything down. A database volume that existed before the run is kept. The group needs Docker, curl, Bun, Git and Cargo, and it rewrites `deploy/`.
+
+The MCP end-to-end tests talk MCP only, through the demo host's client with a scripted user, against four targets: the stack's container over Streamable HTTP and the packaged server over stdio, started in the repository root, each with 2026-07-28 and 2025-11-25, as `config/location-demo.local.toml` names them. Each scenario runs once per target that it concerns, as a test named after both, such as `batches::stdio_2025_11_25`:
+
+- the server's name, the version in `deploy/VERSION`, the negotiated revision and the capabilities of each era;
+- the tool listing, the results of the geodesy tools and an invalid argument;
+- the life of a place, its deletion confirmed, and the question for an ENU origin, answered and declined;
+- resources, templates and completion, and the prompts with their completion;
+- a batch conversion of `samples/capitals.csv`, a task on 2026-07-28 and progress on 2025-11-25, with its 40 points read from the job's result; the cancellation of `samples/grid-1000.csv`;
+- a file outside the allowed directories, change notifications, and the map view's resource with the tools' metadata;
+- on 2025-11-25 a log message and sampling, and over stdio a root that widens `convert_file`, refused on 2026-07-28;
+- the packaged `location-demo`, with one command and with a session piped into it.
+
+They run in parallel and never assume an empty database: each scenario deletes the places it creates, whose names start with `e2e-` and a unique token. Every wait has a deadline of 30 seconds. A plain `cargo test` leaves them out; with the stack up and `deploy/` built, `cargo test -p location-demo --test e2e` runs them alone.
 
 Where tests live:
 
 - Service: every app and package in `service/` keeps its tests in `test/unit/` and, where it needs a database, `test/integration/`, next to `src/`. From `service/`, `bun run test:unit` and `bun run test:integration` run that group across the whole workspace, and `bun run format` applies Biome's formatting. Coverage is written to `artifacts/coverage/service`.
 - Map view: `service/apps/map-view/test/unit/`, run by the Bun suite like the other apps.
-- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` with `integration__tools__tool_listing_with_sampling.snap` next to it, the listing of a legacy client that declared sampling, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. The tool listings carry the map metadata of the tools that open the map, and the capabilities the `io.modelcontextprotocol/ui` extension. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
+- MCP: in each crate, `mcp/crates/<crate>/tests/unit/` and `tests/integration/`, each mirroring that crate's `src/`. The end-to-end tests are the demo host's `mcp/crates/location-demo/tests/e2e/`, a target declared with `test = false`, one module per scenario. The insta snapshots are `mcp/crates/location-mcp-server/tests/integration/tools/snapshots/integration__tools__tool_listing.snap` with `integration__tools__tool_listing_with_sampling.snap` next to it, the listing of a legacy client that declared sampling, and `integration__prompts__prompt_listing.snap`, `integration__resources__resource_template_listing.snap` and `integration__server__server_capabilities.snap` in `mcp/crates/location-mcp-server/tests/integration/snapshots/`. The tool listings carry the map metadata of the tools that open the map, and the capabilities the `io.modelcontextprotocol/ui` extension. When a listing or the capabilities change, the test fails and writes the new value next to the snapshot as a `.snap.new` file; once the change is intended, that file replaces the snapshot.
 - Scripts: `scripts/tests/<name>.test.sh`, standalone Bash scripts that exit non-zero on failure.
 
 ## Versions

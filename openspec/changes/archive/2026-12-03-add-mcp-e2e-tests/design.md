@@ -6,7 +6,7 @@ The umbrella (`demo-host-and-docs`) fixes the four targets, the client the tests
 
 ### The target
 
-- `mcp/crates/location-demo/tests/e2e/main.rs`, declared in `Cargo.toml` with `test = false`. A plain `cargo test`, and the unit and integration groups, leave it out; `cargo test -p location-demo --test e2e` runs it.
+- `mcp/crates/location-demo/tests/e2e/main.rs`, declared in `Cargo.toml` with `test = false`. A plain `cargo test`, and the unit and integration groups, leave it out; `cargo test -p location-demo --test e2e` runs it. Clippy's `--all-targets` leaves it out too, so the static group lints it by name.
 - The targets come from `config/location-demo.local.toml`, loaded with the demo host's own configuration code: the stack's URL, and the packaged server with its configuration. The stdio server starts in the repository root, as it does for a host started there, so `samples/capitals.csv` resolves.
 - The tests talk through `RmcpConnection` and `DemoClient`, as the binary does, with a scripted `User` from the test tree. It answers from a queue and records each question it was asked. A `Terminal` from the test tree records what the host prints, so progress, log messages and notifications can be awaited.
 - A macro writes one test per scenario and target, named like `batches::stdio_2025_11_25`, so a failure names the transport and the revision. Scenarios that concern one era or one transport exist only for those targets.
@@ -21,7 +21,7 @@ The umbrella (`demo-host-and-docs`) fixes the four targets, the client the tests
 | `questions` | `convert_coordinates` to `enu` without an origin: the answer gives east, north and up; a decline gives an error naming `origin` |
 | `resources` | A created place listed and read; the three templates; its id completed from the start of its name |
 | `prompts` | The three prompts; `explore-place` with a created place embedded; `to` and `path` completed |
-| `batches` | `samples/capitals.csv` to `ecef`: on 2026-07-28 a task followed to `completed` through its status messages, on 2025-11-25 progress up to 40 of 40; then the 40 points read from `location://jobs/{id}/result` |
+| `batches` | `samples/capitals.csv` to `ecef`: on 2026-07-28 a task followed to `completed` through its status messages, on 2025-11-25 progress notifications counting the converted points of 40; then the 40 points read from `location://jobs/{id}/result`. The server sends no progress for the completion itself, so the last notification may count fewer than 40 |
 | `cancellation` | `samples/grid-1000.csv` cancelled after its first status message or progress notification: on 2026-07-28 the task ends `cancelled`; on 2025-11-25, at log level `info`, the server's message says the job was cancelled with its call |
 | `files` | `compose.yaml` refused as outside the allowed directories, with no roots declared |
 | `changes` | A list change after a place is created, and an update of the followed place after `update_place` |
@@ -35,6 +35,7 @@ The umbrella (`demo-host-and-docs`) fixes the four targets, the client the tests
 
 - The stack's database may hold a developer's data. The tests never assume it empty, and they never touch what they did not create. The places they create carry unique names, and each scenario deletes its places at its end.
 - The tests wait on conditions — a notification, a status message, a log line — each with a deadline of 30 seconds, and never sleep. Notifications are filtered by the URIs a test created, since the tests run in parallel against one stack.
+- A stdio server that has just started follows the service's event stream only once its first connection is up, and receives nothing of what changed before. Over stdio, a test that waits for a notification or for batch progress therefore repeats the change or the batch every second until it arrives, within the deadline. Over HTTP the container's stream is long connected, and the change is made once.
 - The batches use the samples. `capitals.csv` takes under a second at the stack's 20 ms a point. `grid-1000.csv` takes about 20 seconds, but is cancelled after its first progress.
 
 ### The end-to-end group
