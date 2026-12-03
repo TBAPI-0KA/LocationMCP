@@ -70,6 +70,8 @@ describe("list_places", () => {
 					{ label: "Tags", value: "landmark, paris" },
 				],
 			},
+			selection:
+				"Selected on the map: the place Eiffel Tower (id 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a90), latitude 48.858370, longitude 2.294481.",
 		});
 		expect(scene?.markers[1]?.popup?.lines).toEqual([
 			{ label: "Latitude", value: "48.860600°" },
@@ -104,9 +106,12 @@ describe("list_places", () => {
 		});
 	});
 
-	test("cannot draw a place without its coordinates", () => {
+	test("cannot draw a place without its coordinates or its id", () => {
 		expect(
 			placePageScene({}, { items: [{ ...LOUVRE, latitude: undefined }] }),
+		).toBeUndefined();
+		expect(
+			placePageScene({}, { items: [{ ...LOUVRE, id: undefined }] }),
 		).toBeUndefined();
 		expect(placePageScene({}, undefined)).toBeUndefined();
 	});
@@ -133,8 +138,13 @@ describe("find_nearby_places", () => {
 					{ label: "Radius", value: "5.000 km" },
 				],
 			},
+			selection:
+				"Selected on the map: the point at latitude 48.856600, longitude 2.352200.",
 		});
 		expect(names(scene)).toEqual([undefined, "Louvre", "Eiffel Tower"]);
+		expect(scene?.markers[1]?.selection).toBe(
+			"Selected on the map: the place Louvre (id 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91), latitude 48.860600, longitude 2.337600.",
+		);
 		expect(scene?.markers[1]?.popup?.lines[0]).toEqual({
 			label: "Distance",
 			value: "1.235 km",
@@ -145,6 +155,8 @@ describe("find_nearby_places", () => {
 		});
 		expect(scene?.areas).toHaveLength(1);
 		expect(scene?.areas[0]?.boundary).toHaveLength(72);
+		expect(scene?.areas[0]?.popup).toBeUndefined();
+		expect(scene?.areas[0]?.selection).toBeUndefined();
 		expect(scene?.messages).toEqual([]);
 	});
 
@@ -182,6 +194,9 @@ describe("delete_place", () => {
 		expect(scene?.markers[0]?.kind).toBe("deleted-place");
 		expect(scene?.markers[0]?.label).toBe("Louvre (deleted)");
 		expect(scene?.markers[0]?.popup?.title).toBe("Louvre (deleted)");
+		expect(scene?.markers[0]?.selection).toBe(
+			"Selected on the map: the deleted place Louvre (id 0197f3a2-6c1e-7b52-9d4a-3f8e2b1c7a91), latitude 48.860600, longitude 2.337600.",
+		);
 	});
 
 	test("draws a place that was not deleted as it is", () => {

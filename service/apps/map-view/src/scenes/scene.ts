@@ -25,6 +25,8 @@ export interface Marker {
 	/** Shown next to the marker. */
 	readonly label?: string;
 	readonly popup?: Popup;
+	/** What the model is told when the user selects the marker. */
+	readonly selection?: string;
 }
 
 /** A line through its points, in order. */
@@ -32,6 +34,7 @@ export interface Path {
 	readonly points: readonly LatLng[];
 	readonly label?: string;
 	readonly popup?: Popup;
+	readonly selection?: string;
 }
 
 /** An area within its boundary, the last point joined to the first. */
@@ -39,7 +42,11 @@ export interface Area {
 	readonly boundary: readonly LatLng[];
 	readonly label?: string;
 	readonly popup?: Popup;
+	readonly selection?: string;
 }
+
+/** A shape of a scene, which the user can select. */
+export type Shape = Marker | Path | Area;
 
 /** What the map draws for a call: its shapes, and messages about them. */
 export interface Scene {

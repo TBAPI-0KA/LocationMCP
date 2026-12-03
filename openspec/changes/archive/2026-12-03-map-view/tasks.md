@@ -12,6 +12,6 @@
 
 ## 4. Commit "Add map interactions" — archives `add-map-interactions` and this change
 
-- [ ] 4.1 Implement `add-map-interactions` and archive it
-- [ ] 4.2 Mark stage 4 done in `openspec/ROADMAP.md`
-- [ ] 4.3 Archive `map-view`
+- [x] 4.1 Implement `add-map-interactions` and archive it
+- [x] 4.2 Mark stage 4 done in `openspec/ROADMAP.md`
+- [x] 4.3 Archive `map-view`

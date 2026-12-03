@@ -15,11 +15,12 @@ import type {
 	PopupLine,
 	Scene,
 } from "./scene.ts";
+import { pointSelection, positionText, selectionText } from "./selection.ts";
 
-/** The members of a place that the map shows. */
+/** The members of a place that the map shows or tells the model. */
 type ShownPlace = Pick<
 	Place,
-	"name" | "description" | "latitude" | "longitude" | "height" | "tags"
+	"id" | "name" | "description" | "latitude" | "longitude" | "height" | "tags"
 >;
 
 interface ShownPage extends Pick<PlaceList, "nextCursor"> {
@@ -51,6 +52,7 @@ const absentWhenNull: z.ZodType<string | undefined> = z
 	);
 
 const placeSchema: z.ZodType<ShownPlace> = z.object({
+	id: z.string(),
 	name: z.string(),
 	description: absentWhenNull,
 	latitude: z.number(),
@@ -130,11 +132,10 @@ export function nearbyPlacesScene(
 			title: "Search point",
 			lines: [...coordinateLines(center), radiusLine],
 		},
+		selection: pointSelection(center),
 	};
-	const searchArea: Area = {
-		boundary: geodesicCircle(center, radius),
-		popup: { title: "Search area", lines: [radiusLine] },
-	};
+	// Neither a popup nor a selection, so that a click inside it reaches the map: the search point's popup gives the radius.
+	const searchArea: Area = { boundary: geodesicCircle(center, radius) };
 	return scene(
 		[
 			searchPoint,
@@ -182,7 +183,7 @@ function scene(
 	return { markers, paths: [], areas, messages };
 }
 
-/** A place's marker, labeled with its name; its popup gives the extra lines first. */
+/** A place's marker, labeled with its name; its popup gives the extra lines first, and its selection the name, the id and the position. */
 function placeMarker(
 	place: ShownPlace,
 	kind: MarkerKind = "place",
@@ -201,11 +202,16 @@ function placeMarker(
 	if (place.tags.length > 0) {
 		lines.push({ label: "Tags", value: place.tags.join(", ") });
 	}
+	const subject: string =
+		kind === "deleted-place" ? "the deleted place" : "the place";
 	return {
 		kind,
 		position: { latitude: place.latitude, longitude: place.longitude },
 		label,
 		popup: { title: label, lines },
+		selection: selectionText(
+			`${subject} ${place.name} (id ${place.id}), ${positionText(place)}`,
+		),
 	};
 }
 

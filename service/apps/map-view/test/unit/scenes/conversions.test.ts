@@ -49,6 +49,9 @@ describe("convert_coordinates", () => {
 			longitude: 2.2945,
 		});
 		expect(lines(scene?.markers[0])).toEqual(["LLH", "ECEF"]);
+		expect(scene?.markers[0]?.selection).toBe(
+			"Selected on the map: the point at latitude 48.858400, longitude 2.294500.",
+		);
 	});
 
 	test("places an ECEF to ENU conversion by its ECEF side and marks the origin", () => {
@@ -69,6 +72,9 @@ describe("convert_coordinates", () => {
 			latitude: 48.8584,
 			longitude: 2.2945,
 		});
+		expect(scene?.markers[1]?.selection).toBe(
+			"Selected on the map: the point at latitude 48.858400, longitude 2.294500.",
+		);
 		expect(lines(scene?.markers[0])).toEqual(["ECEF", "ENU"]);
 	});
 
@@ -165,6 +171,9 @@ describe("convert_points", () => {
 		expect(scene?.markers[6]?.label).toBeUndefined();
 		expect(scene?.markers[6]?.popup?.title).toBe("Point 7 of 40");
 		expect(lines(scene?.markers[6])).toEqual(["LLH", "ECEF"]);
+		expect(scene?.markers[6]?.selection).toBe(
+			"Selected on the map: the point at latitude 6.000000, longitude 12.000000.",
+		);
 	});
 
 	test("places points by their ECEF output when the arguments' points mismatch", () => {

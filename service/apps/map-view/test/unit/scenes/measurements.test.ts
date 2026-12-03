@@ -48,6 +48,12 @@ describe("measure_distance", () => {
 			latitude: 40.7128,
 			longitude: -74.006,
 		});
+		expect(scene?.paths[0]?.selection).toBe(
+			"Selected on the map: the distance of 5837.240 km (geodesic) from latitude 48.856600, longitude 2.352200 to latitude 40.712800, longitude -74.006000, initial azimuth 291.500000°, final azimuth 232.250000°.",
+		);
+		expect(scene?.markers[1]?.selection).toBe(
+			"Selected on the map: the point at latitude 40.712800, longitude -74.006000.",
+		);
 	});
 
 	test("draws the same without azimuths for a chord, and reads null azimuths as absent", () => {
@@ -58,6 +64,9 @@ describe("measure_distance", () => {
 				...azimuths,
 			});
 			expect(scene?.paths[0]?.label).toBe("5800.000 km (chord)");
+			expect(scene?.paths[0]?.selection).toBe(
+				"Selected on the map: the distance of 5800.000 km (chord) from latitude 48.856600, longitude 2.352200 to latitude 40.712800, longitude -74.006000.",
+			);
 			expect(scene?.markers[0]?.popup?.lines).toHaveLength(2);
 			expect(scene?.markers[1]?.popup?.lines).toHaveLength(2);
 		}
@@ -94,6 +103,9 @@ describe("find_destination", () => {
 			"100.000 km, azimuth 90.000000° to 90.000000°",
 		);
 		expect(scene?.paths[0]?.points).toHaveLength(2);
+		expect(scene?.paths[0]?.selection).toBe(
+			"Selected on the map: the path of 100.000 km from latitude 0.000000, longitude 0.000000 at azimuth 90.000000° to latitude 0.000000, longitude 0.898315, final azimuth 90.000000°.",
+		);
 		expect(scene?.markers[0]?.popup?.lines.at(-1)?.label).toBe(
 			"Initial azimuth",
 		);
@@ -140,6 +152,9 @@ describe("measure_area", () => {
 		expect(boundary).toContainEqual({ latitude: 2, longitude: 2 });
 		expect(boundary.at(-1)).not.toEqual(boundary[0]);
 		expect(scene?.areas[0]?.label).toBe("49000.000 km², perimeter 888.000 km");
+		expect(scene?.areas[0]?.selection).toBe(
+			"Selected on the map: the area of 49000.000 km², perimeter 888.000 km.",
+		);
 	});
 
 	test("closes a polygon around a pole through the pole", () => {

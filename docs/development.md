@@ -325,6 +325,15 @@ The server ships an MCP Apps view, a Leaflet map in one HTML document at `ui://l
 - The measurement tools: `measure_distance` draws both points and the geodesic between them, labeled with the distance and its method, the azimuths in the popups of the ends; `find_destination` the origin, the destination and the geodesic from one to the other, with the distance and both azimuths; `measure_area` the polygon through the vertices with geodesic edges, labeled with the area and the perimeter. Paths are drawn along the geodesic, densified, and cross the antimeridian the short way.
 - The conversion tools, `convert_coordinates`, `convert_points` and `convert_file`: each point where it lies, placed by its LLH side, or by its ECEF or ENU side converted in the view, an ENU point around the origin of the call or of the batch job, which is drawn as well. A popup gives the point in the frames the call carries. A batch of more than 100 points carries no points in its result: the view reads them from `location://jobs/{id}/result` through the host, when the host relays resource reads, and otherwise names that URI.
 
+The view also asks its host for more, where the host announces it:
+
+- A click on the map outside any shape opens a popup with "Places near here": the view calls `find_nearby_places` through the host, with the radius that reaches the farthest corner of the visible map, and draws the answer; "Back" returns to the first drawing.
+- A click on a shape selects it, and the view tells the model about it with `ui/update-model-context`, so that a next prompt can refer to "this place".
+- When the host offers full screen, a control switches to it and back.
+- "OpenStreetMap" in the attribution opens its copyright page through the host.
+
+MCPJam Inspector announces all four.
+
 A host without MCP Apps ignores the metadata and receives the same text and structured results as before.
 
 Hosts that render MCP Apps and reach a local server include MCPJam Inspector, the basic-host of the MCP Apps extension and VS Code with Copilot Chat. Claude Code does not render MCP Apps. To try the view in MCPJam Inspector:

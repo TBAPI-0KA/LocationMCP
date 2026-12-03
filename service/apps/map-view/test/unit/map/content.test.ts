@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+	buttonContent,
 	labelContent,
 	messageContent,
 	popupContent,
@@ -44,5 +45,22 @@ describe("content", () => {
 		const message: HTMLElement = messageContent(document, MARKUP);
 		expect(message.textContent).toBe(MARKUP);
 		expect(message.children).toHaveLength(0);
+	});
+
+	test("a button shows its text as text, links nowhere and runs its action on a click", () => {
+		let clicks: number = 0;
+		const button: HTMLButtonElement = buttonContent(
+			document,
+			MARKUP,
+			(): void => {
+				clicks++;
+			},
+		);
+		button.click();
+		expect(button.textContent).toBe(MARKUP);
+		expect(button.children).toHaveLength(0);
+		expect(button.type).toBe("button");
+		expect(button.hasAttribute("href")).toBe(false);
+		expect(clicks).toBe(1);
 	});
 });

@@ -58,8 +58,42 @@ body {
 	border-bottom-color: var(--view-border);
 }
 
+/* The view's own controls: a text button in a bar of its own. */
+.leaflet-bar button {
+	display: block;
+	height: 30px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 2px;
+	background: var(--view-background);
+	color: var(--view-text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.leaflet-bar button:hover,
+.leaflet-bar button:focus-visible {
+	background: color-mix(in srgb, var(--view-text) 8%, var(--view-background));
+}
+
 .leaflet-container .leaflet-control-attribution {
 	background: color-mix(in srgb, var(--view-background) 80%, transparent);
+}
+
+/* "OpenStreetMap" in the attribution: a button that the host opens the link for, styled as a link. */
+.leaflet-control-attribution button {
+	padding: 0;
+	border: none;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.leaflet-popup-content button {
+	font: inherit;
+	cursor: pointer;
 }
 
 .leaflet-tooltip {

@@ -4,6 +4,7 @@ import type { FramedPoint } from "../geometry/positions.ts";
 import { positionOf } from "../geometry/positions.ts";
 import { formatDegrees, formatMeters } from "./format.ts";
 import type { LatLng, Marker, PopupLine, Scene } from "./scene.ts";
+import { pointSelection } from "./selection.ts";
 
 type Frame = FramedPoint["frame"];
 
@@ -189,6 +190,7 @@ export function conversionScene(
 					title: "Converted point",
 					lines: coordinateLines({ input, output }),
 				},
+				selection: pointSelection(position),
 			},
 			...originMarkers(from, to, origin),
 		],
@@ -277,6 +279,7 @@ function batchScene(
 				title: `Point ${String(index + 1)} of ${String(outputs.length)}`,
 				lines: coordinateLines({ input, output }),
 			},
+			selection: pointSelection(position),
 		});
 	});
 	if (markers.length === 0 && unplaced > 0) {
@@ -323,6 +326,7 @@ function originMarkers(
 					output: { frame: "llh", point: origin },
 				}),
 			},
+			selection: pointSelection(origin),
 		},
 	];
 }

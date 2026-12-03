@@ -2,6 +2,7 @@ import { z } from "zod";
 import { geodesicPath, geodesicTrack } from "../geometry/paths.ts";
 import { formatArea, formatDegrees, formatDistance } from "./format.ts";
 import type { LatLng, Marker, Path, PopupLine, Scene } from "./scene.ts";
+import { pointSelection, positionText, selectionText } from "./selection.ts";
 
 /** What the map reads of an LLH point. */
 const pointSchema: z.ZodType<LatLng> = z.object({
@@ -96,6 +97,16 @@ export function distanceScene(
 	const { from, to }: DistanceArguments = given.data;
 	const { distance, method, initialAzimuth, finalAzimuth }: DistanceResult =
 		result.data;
+	const label: string = `${formatDistance(distance)} (${method})`;
+	const values: string[] = [
+		`the distance of ${label} from ${positionText(from)} to ${positionText(to)}`,
+	];
+	if (initialAzimuth !== undefined) {
+		values.push(`initial azimuth ${formatDegrees(initialAzimuth)}`);
+	}
+	if (finalAzimuth !== undefined) {
+		values.push(`final azimuth ${formatDegrees(finalAzimuth)}`);
+	}
 	return scene(
 		[
 			endMarker("From", from, "Initial azimuth", initialAzimuth),
@@ -103,7 +114,8 @@ export function distanceScene(
 		],
 		{
 			points: geodesicPath(from, to),
-			label: `${formatDistance(distance)} (${method})`,
+			label,
+			selection: selectionText(values.join(", ")),
 		},
 	);
 }
@@ -130,6 +142,9 @@ export function destinationScene(
 		{
 			points: geodesicTrack(origin, azimuth, distance),
 			label: `${formatDistance(distance)}, azimuth ${formatDegrees(azimuth)} to ${formatDegrees(finalAzimuth)}`,
+			selection: selectionText(
+				`the path of ${formatDistance(distance)} from ${positionText(origin)} at azimuth ${formatDegrees(azimuth)} to ${positionText(point)}, final azimuth ${formatDegrees(finalAzimuth)}`,
+			),
 		},
 	);
 }
@@ -155,14 +170,12 @@ export function areaScene(
 		corner = edge.at(-1) ?? corner;
 	}
 	boundary.push(...aroundPole(vertices, corner));
+	const label: string = `${formatArea(result.data.area)}, perimeter ${formatDistance(result.data.perimeter)}`;
 	return {
 		markers: [],
 		paths: [],
 		areas: [
-			{
-				boundary,
-				label: `${formatArea(result.data.area)}, perimeter ${formatDistance(result.data.perimeter)}`,
-			},
+			{ boundary, label, selection: selectionText(`the area of ${label}`) },
 		],
 		messages: [],
 	};
@@ -210,5 +223,10 @@ function endMarker(
 	if (azimuth !== undefined) {
 		lines.push({ label: azimuthLabel, value: formatDegrees(azimuth) });
 	}
-	return { kind: "point", position, popup: { title, lines } };
+	return {
+		kind: "point",
+		position,
+		popup: { title, lines },
+		selection: pointSelection(position),
+	};
 }

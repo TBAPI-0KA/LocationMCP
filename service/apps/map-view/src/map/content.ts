@@ -29,6 +29,19 @@ export function messageContent(
 	return textElement(document, "p", message);
 }
 
+/** A button that runs the action on a click: the map's controls, and links that the host opens. */
+export function buttonContent(
+	document: Document,
+	text: string,
+	action: () => void,
+): HTMLButtonElement {
+	const button: HTMLButtonElement = document.createElement("button");
+	button.type = "button";
+	button.textContent = text;
+	button.addEventListener("click", action);
+	return button;
+}
+
 function textElement(
 	document: Document,
 	tagName: string,
